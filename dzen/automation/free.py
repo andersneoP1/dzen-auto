@@ -10,6 +10,8 @@ from PIL import Image
 from ..config import Settings
 from ..privacy import PRIVATE
 
+MAX_PROMPT = 24_000
+
 
 def contains_key(cfg: Settings, text: str) -> bool:
     """Не допускаем перенос настроенных ключей в текст или метаданные модели."""
@@ -78,7 +80,7 @@ def request_matches(
         return False
     return (
         isinstance(text, str)
-        and 1 <= len(text) <= (2048 if name == "cloudflare" else 24000)
+        and 1 <= len(text) <= (2048 if name == "cloudflare" else MAX_PROMPT)
         and not PRIVATE.search(text)
         and not contains_key(cfg, text)
     )

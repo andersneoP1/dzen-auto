@@ -13,7 +13,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from .automation.free import contains_key, cost_alarm, request_matches
+from .automation.free import MAX_PROMPT, contains_key, cost_alarm, request_matches
 from .config import TEXT_PROVIDERS, Settings, valid_routes
 from .privacy import PRIVATE
 from .queue import Blocked, Deferred
@@ -643,7 +643,7 @@ class Router:
         exclude: str = "",
         validate: Callable[[Reply], None] | None = None,
     ) -> Reply:
-        if task not in TASKS | {"notes"} or not 1 <= len(prompt) <= 24000:
+        if task not in TASKS | {"notes"} or not 1 <= len(prompt) <= MAX_PROMPT:
             raise Blocked("Неизвестная задача или длина запроса")
         if PRIVATE.search(prompt) or contains_key(self.guard.cfg, prompt):
             raise Blocked("В запросе обнаружены контактные данные или секретный параметр")

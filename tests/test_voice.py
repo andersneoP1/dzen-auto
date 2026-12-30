@@ -168,3 +168,39 @@ def test_long_column_and_many_headings_are_editable(example: tuple[dict, list[di
     assert changed["sections"][-1]["steps"][-1] == "Комментарий редактора."
     draft["sections"][-1]["steps"].append("Наверх")
     assert not valid_draft(draft)
+
+
+def test_long_prompt_keeps_manuscript_and_complete_review_sources(
+    example: tuple[dict, list[dict]],
+) -> None:
+    from dzen.automation.free import MAX_PROMPT
+    from dzen.editorial import prompt, valid_draft
+    from dzen.queue import Blocked
+
+    sample, _ = example
+    phrase = "Учебная фраза для проверки длины запроса и полной передачи текста."
+    section = dict(heading="Тест", steps=[" ".join([phrase] * 3)] * 6)
+    refs = [dict(url=f"https://example.org/ref{i}", body=(phrase + " ") * 36) for i in range(3)]
+    evidence = [dict(url=r["url"], quote=phrase) for r in refs]
+    draft = sample | {"sections": [section] * 5, "evidence": evidence}
+    assert valid_draft(draft) and 6000 < profile(draft)["characters"] < 7000
+    context = dict(topic="Тест", format="Расследование", sources=refs)
+    starts = {i: phrase[:65] for i in range(1, 101)}
+    question = prompt("review", context | {"article": draft, "scrutiny": starts})
+    review = json.loads(question.split("\nДАННЫЕ\n")[1])
+    assert len(question) <= MAX_PROMPT and len(review["scrutiny"]["1"]) < 65
+    assert list(map(int, review["scrutiny"])) == list(starts)
+    assert review["article"] == draft and review["sources"] == refs
+    feedback = dict(issues=[phrase] * 60, style=[phrase] * 6)
+    context.update(previous=draft, feedback=feedback)
+    question = prompt("revise", context)
+    revise = json.loads(question.split("\nДАННЫЕ\n")[1])
+    assert len(question) <= MAX_PROMPT
+    assert revise["previous"] == draft and revise["feedback"] == feedback
+    for ref, original in zip(revise["sources"], refs, strict=True):
+        assert ref["url"] == original["url"] and phrase in ref["body"]
+        assert len(ref["body"]) < len(original["body"])
+    for item in evidence:
+        item["quote"] = "Эту фразу модель придумала."
+    with pytest.raises(Blocked, match="не помещаются"):
+        prompt("revise", context)
