@@ -123,12 +123,15 @@ def compose(
     row: Row, draft: dict, images: tuple[Illustration, ...], key: str, target: str
 ) -> PreparedArticle:
     """Единая раскладка неизменяемого оригинала и рабочих авторских версий."""
+    # Снимки с прежней рецензией сохраняют отпечаток и точную раскладку.
+    version = 2 if not row["demo"] and "owner" in json.loads(row["review"] or "{}") else 1
+    detail_after = (len(draft["sections"]) + 1) // 2 if version == 2 else 2
     blocks = [Block("image", role="cover")]
     for index, section in enumerate(draft["sections"], 1):
         blocks.append(Block("heading", section["heading"]))
         for step in section["steps"]:
             blocks.append(Block("list_item" if row["format"] == "Чек-лист" else "paragraph", step))
-        if index == 2:
+        if index == detail_after:
             blocks.append(Block("image", role="detail"))
     blocks.extend(Block("quote", e["quote"], e["url"]) for e in draft["evidence"])
     blocks.append(Block("cta", draft["cta"], target))
@@ -143,6 +146,7 @@ def compose(
         row["format"],
         tuple(blocks),
         images,
+        schema_version=version,
     )
 
 

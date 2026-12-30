@@ -88,3 +88,43 @@ def test_inspection_is_local_only(db: Connection, tmp_path: Path) -> None:
     assert db.execute("SELECT task FROM usage").fetchone()[0] == "inspect"
     with pytest.raises(Blocked):
         router.ask("inspect", "Неизвестный маршрут")
+
+
+def test_control_artwork_is_not_the_previous_series(db: Connection) -> None:
+    from dzen.assignments import CONTROL
+    from dzen.providers import allowed
+
+    seen = set()
+    for item in CONTROL:
+        with db:
+            row = db.execute("SELECT ? slot, ? topic, 0 demo", (item.slot, item.title)).fetchone()
+        briefs = concepts(row)
+        assert [b.role for b in briefs] == ["cover", "detail"]
+        for brief in briefs:
+            assert brief.prompt not in seen and "No labels" in brief.prompt
+            assert allowed("cloudflare", brief.role, {"prompt": brief.prompt, "steps": 4})
+            seen.add(brief.prompt)
+        assert concepts(row) == briefs
+
+
+def test_transfer_keeps_technical_proof_separate(db: Connection, tmp_path: Path) -> None:
+    from dzen.automation.adapters import bundle, editor_text
+    from dzen.publishing import assemble, compose
+    from tests.fixtures import fixture_live
+
+    cfg = fixture_live(db, tmp_path)
+    current = assemble(db, cfg, 1)
+    source = verified(db, 1)
+    draft = json.loads(source["draft"])
+    quote = draft["evidence"][0]
+    assert current.schema_version == 2
+    assert quote["quote"] not in editor_text(current)
+    assert quote["url"] in editor_text(current)
+    html = (bundle(current, tmp_path) / "preview.html").read_text(encoding="utf-8")
+    assert html.index("</article>") < html.index(quote["quote"])
+    row = db.execute("""SELECT a.id,a.created,a.demo,t.category,a.format, '{}' review
+          FROM articles a JOIN topics t ON a.topic_id=t.id WHERE a.id=1""").fetchone()
+    old = compose(row, draft, current.images, current.key, current.blocks[-1].url)
+    assert old.schema_version == 1 and quote["quote"] in editor_text(old)
+    assert "<details>" not in (bundle(old, tmp_path) / "preview.html").read_text(encoding="utf-8")
+    assert bundle(old, tmp_path).name == old.fingerprint

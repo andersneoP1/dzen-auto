@@ -23,7 +23,7 @@ blockquote{border-left:3px solid #498578;padding-left:1rem;margin:1.6rem 0}a{col
 {% if loop.previtem.kind != 'list_item' %}<ul>{% endif %}
 <li>{{ block.text }}</li>
 {% if loop.nextitem.kind != 'list_item' %}</ul>{% endif %}
-{% elif block.kind == 'quote' %}<blockquote>{{ block.text }} <a rel="noreferrer" href="{{ block.url }}">Источник</a></blockquote>
+{% elif block.kind == 'quote' and article.schema_version == 1 %}<blockquote>{{ block.text }} <a rel="noreferrer" href="{{ block.url }}">Источник</a></blockquote>
 {% elif block.kind == 'cta' %}<p><a rel="noreferrer" href="{{ block.url }}">{{ block.text }}</a></p>
 {% elif block.kind == 'image' %}
 {% set img = images[block.role] %}
@@ -32,4 +32,7 @@ blockquote{border-left:3px solid #498578;padding-left:1rem;margin:1.6rem 0}a{col
 {% endif %}
 {% endfor %}
 </article>
-</html>
+{% if article.schema_version >= 2 %}<details><summary>Источники и точные выдержки для сверки</summary>
+{% for block in article.blocks if block.kind == "quote" %}<blockquote>{{ block.text }} <a rel="noreferrer" href="{{ block.url }}">Источник</a></blockquote>{% endfor %}
+</details>
+{% endif %}</html>

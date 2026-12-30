@@ -55,14 +55,14 @@ def posts(db: Connection, cfg: Settings, folder: Path) -> list[Post]:
             dest = f"assets/{slug}-{image.role}.webp"
             shutil.copyfile(cfg.home / image.path, folder / dest)
             post[image.role] = dict(src=dest, alt=image.alt, width=image.width, height=image.height)
-        checklist = [article.title, ""]
+        checklist = [article.title, "", article.description]
         for block in article.blocks:
             if block.kind == "heading":
                 post["sections"].append(dict(heading=block.text, steps=[], detail=False))
                 checklist.extend(["", block.text])
             elif block.kind in ("paragraph", "list_item"):
                 post["sections"][-1]["steps"].append(block.text)
-                checklist.append("[ ] " + block.text)
+                checklist.append(("[ ] " if block.kind == "list_item" else "\n") + block.text)
             elif block.kind == "image" and block.role == "detail":
                 post["sections"][-1]["detail"] = True
             elif block.kind == "quote":
@@ -71,6 +71,16 @@ def posts(db: Connection, cfg: Settings, folder: Path) -> list[Post]:
                 )
             elif block.kind == "cta":
                 post.update(cta=block.text, contact=block.url)
+                checklist.extend(
+                    [
+                        "",
+                        block.text,
+                        block.url,
+                        "",
+                        "Источники",
+                        *(r["url"] for r in post["evidence"]),
+                    ]
+                )
         (folder / f"{slug}.txt").write_text("\n".join(checklist), encoding="utf-8-sig")
         output.append(post)
     if not output:

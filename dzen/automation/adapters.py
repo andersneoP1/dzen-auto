@@ -26,13 +26,17 @@ def editor_text(article: PreparedArticle) -> str:
         if part.kind == "image":
             lines.append(f"[Вставить {part.role}.webp]")
         elif part.kind == "quote":
-            lines.append(f"«{part.text}»\n{part.url}")
+            if article.schema_version == 1:
+                lines.append(f"«{part.text}»\n{part.url}")
         elif part.kind == "cta":
             lines.append(f"{part.text}\n{part.url}")
         elif part.kind == "list_item":
             lines.append("• " + part.text)
         else:
             lines.append(part.text)
+    refs = [b.url for b in article.blocks if b.kind == "quote"]
+    if refs and article.schema_version >= 2:
+        lines.extend(["Источники", *refs])
     return "\n\n".join(lines) + "\n"
 
 

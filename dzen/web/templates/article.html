@@ -16,7 +16,7 @@
       <nav aria-label="Содержание статьи">
         <h2>В статье</h2>
         {% for s in post.sections %}<a href="#part-{{loop.index}}">{{s.heading}}</a>{% endfor %}
-        <a class="download" href="{{post.slug}}.txt" download>{{icon("down",18)}} Скачать чек-лист</a>
+        <a class="download" href="{{post.slug}}.txt" download>{{icon("down",18)}} Скачать текст</a>
       </nav>
     </aside>
     <div class="copy">
@@ -31,13 +31,13 @@
       </section>
       {% if section.detail %}<div class="frame detail">{{photo(post.detail,true)}}</div>{% endif %}
       {% endfor %}
-      <section class="sources">
-        <h2>Из документации</h2>
+      <details class="sources">
+        <summary>Проверить источники</summary>
         {% for ref in post.evidence %}
         <blockquote>{{ref.quote}}</blockquote>
         <a class="ref" rel="noopener noreferrer" target="_blank" href="{{ref.url}}">{{ref.host}} {{icon("up",17)}}</a>
         {% endfor %}
-      </section>
+      </details>
       <section class="next">
         <h2>Обсудить автоматизацию</h2><p>{{post.cta}}</p>
         <a class="primary" rel="noopener noreferrer" href="{{post.contact}}">{% if demo %}Пример ссылки{% else %}Связаться{% endif %} {{icon("up")}}</a>
