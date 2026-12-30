@@ -51,3 +51,36 @@ def test_composition_rotates_within_category(db: Connection) -> None:
     assert choose_format(db, "CRM") == "Инструкция"
     prepare(db, SampleWriter(), "x", demo=True)
     assert choose_format(db, "CRM") == "Вопросы и ответы"
+
+
+def test_edit_requires_unreviewed_cloud_draft(db: Connection) -> None:
+    from dzen.quality import edit_draft, process
+
+    seed(db)
+    aid = prepare(db, SampleWriter(), "x", demo=True, draft_only=True)
+    before = article(db, aid)["draft"]
+    edited = json.loads(before)
+    edited["cta"] = "Обсудите схему приёма заказов без личных данных."
+    with pytest.raises(Blocked):
+        edit_draft(db, aid, before, edited, contributor="Автор")
+    with db:
+        db.execute("UPDATE articles SET demo=0,author='groq',model='openai/gpt-oss-20b'")
+    for old, new in ((before + " ", edited), (before, edited | {"evidence": []})):
+        with pytest.raises(Blocked):
+            edit_draft(db, aid, old, new, contributor="Автор")
+    edit_draft(db, aid, before, edited, contributor="Автор")
+    assert db.execute("SELECT previous_draft FROM editorial_edits").fetchone()[0] == before
+    changed = article(db, aid)
+    assert changed["state"] == "draft" and changed["author"] == "groq" and not changed["review"]
+
+    class Reader:
+        def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
+            assert task == "review" and exclude == "groq" and edited["cta"] in prompt
+            return Reply(
+                '{"approved":false,"issues":["Исправить"],"unsupported":[]}', "gemini", "other"
+            )
+
+    assert process(db, Reader(), "x", single_pass=True) == aid
+    assert article(db, aid)["state"] == "revision"
+    with pytest.raises(Blocked):
+        edit_draft(db, aid, changed["draft"], json.loads(before), contributor="Автор")

@@ -153,7 +153,13 @@ def valid_draft(obj: dict) -> bool:
 
 
 def prepare(
-    db: Connection, writer: Writer, slot: str, *, demo: bool = False, notes_only: bool = False
+    db: Connection,
+    writer: Writer,
+    slot: str,
+    *,
+    demo: bool = False,
+    notes_only: bool = False,
+    draft_only: bool = False,
 ) -> int:
     topic = take(db, slot)
     tid = topic["id"]
@@ -183,6 +189,16 @@ def prepare(
         for item in SERIES:
             if slot == item.slot and item.title == row["topic"]:
                 ctx["assignment"] = item.angle
+                ctx["setting"] = item.cover[0]
+                ctx["editorial_notes"] = (
+                    "Привяжи материал к этой рабочей ситуации. В начале покажи выбор или "
+                    "короткий диалог как явно воображаемый пример. От 300 до 420 слов. "
+                    "Не приписывай пример реальному клиенту. Меняй ритм, пиши для владельца. "
+                    "Предлагай проверку вместо недоказанных утверждений о свойствах системы. "
+                    "Включи обе точные выдержки в evidence, по одной на источник. "
+                    "Числа допустимы только внутри законченного условного расчёта времени. "
+                    "Не добавляй учебную арифметику ради самой арифметики."
+                )
     if row["state"] == "research":
         try:
             notes = writer.ask(
@@ -232,11 +248,13 @@ def prepare(
             raise InvalidReply("Структура статьи")
         with db:
             db.execute(
-                """UPDATE articles SET state='draft',draft=?,author=?,model=?,reviewer=NULL,review=NULL
+                """UPDATE articles SET state='draft',draft=?,author=?,model=?,reviewer=NULL,review=NULL,reviewer_model=NULL
              WHERE id=?""",
                 (encode(draft), response.provider, response.model, aid),
             )
         row = article(db, aid)
+    if draft_only:
+        return aid
     review = writer.ask(
         "review",
         prompt(
@@ -250,7 +268,9 @@ def prepare(
         ),
         exclude=row["author"],
     )
-    if review.provider == row["author"]:
+    if review.provider == row["author"] or (
+        not demo and review.model.removesuffix(":free") == row["model"].removesuffix(":free")
+    ):
         raise Blocked("Независимая проверка обязательна")
     obj = structured(review)
     if (
@@ -263,8 +283,10 @@ def prepare(
     ):
         raise InvalidReply("Неполная рецензия")
     with db:
-        db.execute(
-            "UPDATE articles SET state='reviewed',reviewer=?,review=?,reviewer_model=? WHERE id=?",
-            (review.provider, encode(obj), review.model, aid),
-        )
+        if not db.execute(
+            """UPDATE articles SET state='reviewed',reviewer=?,review=?,reviewer_model=?
+               WHERE id=? AND draft=? AND state='draft'""",
+            (review.provider, encode(obj), review.model, aid, row["draft"]),
+        ).rowcount:
+            raise Blocked("Черновик изменился во время рецензии")
     return aid

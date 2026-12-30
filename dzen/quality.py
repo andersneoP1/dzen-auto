@@ -13,7 +13,7 @@ from rapidfuzz import fuzz
 
 from .editorial import article, encode, prepare, sources, valid_draft
 from .privacy import PRIVATE
-from .providers import Unavailable, Writer
+from .providers import TEXT_PROVIDERS, Unavailable, Writer
 from .queue import Blocked
 from .research import public_url
 from .semantics import concepts, morph, signature, similarity
@@ -404,6 +404,48 @@ def verified(db: Connection, aid: int) -> Row:
     return row
 
 
+def edit_draft(db: Connection, aid: int, expected: str, draft: dict, *, contributor: str) -> None:
+    """Редакторская правка до рецензии. Храним исходный ответ только в рабочей БД."""
+    row = article(db, aid)
+    if (
+        row["demo"]
+        or row["state"] != "draft"
+        or row["review"] is not None
+        or row["author"] not in TEXT_PROVIDERS
+        or not row["draft"]
+        or row["draft"] != expected
+        or contributor not in ("Codex", "Автор")
+    ):
+        raise Blocked("Нужен актуальный облачный черновик до рецензии")
+    text = encode(draft)
+    refs = sources(db, row["topic_id"])
+    if (
+        text == expected
+        or len(text) > 7500
+        or PRIVATE.search(text)
+        or not valid_draft(draft)
+        or evaluate(draft, refs, None, [], topic=row["topic"])["errors"]
+    ):
+        raise Blocked("Исправьте текст и сверьте источники перед рецензией")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if article(db, aid) != row or sources(db, row["topic_id"]) != refs:
+            raise Blocked("Черновик или источники изменились")
+        if not db.execute(
+            """INSERT INTO editorial_edits(article_id,revision,previous_draft,edited_hash,contributor)
+               VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING""",
+            (
+                aid,
+                row["revisions"],
+                expected,
+                hashlib.sha256(text.encode()).hexdigest(),
+                contributor,
+            ),
+        ).rowcount:
+            raise Blocked("Эта версия уже отредактирована")
+        db.execute("UPDATE articles SET draft=? WHERE id=?", (text, aid))
+
+
 def process(
     db: Connection,
     writer: Writer,
@@ -412,6 +454,7 @@ def process(
     demo: bool = False,
     lt: bool = False,
     semantic: bool = False,
+    single_pass: bool = False,
 ) -> int:
     while True:
         aid = prepare(db, writer, slot, demo=demo)
@@ -483,6 +526,8 @@ def process(
                     "UPDATE articles SET state='revision',quality=?,review=?,revisions=revisions+1 WHERE id=?",
                     (summary, encode(review), aid),
                 )
+                if single_pass:
+                    return aid
                 continue
             db.execute("UPDATE articles SET state='rejected',quality=? WHERE id=?", (summary, aid))
             db.execute("UPDATE topics SET state='rejected' WHERE id=?", (row["topic_id"],))
