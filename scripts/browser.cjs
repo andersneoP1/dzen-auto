@@ -3,7 +3,7 @@ const { chromium } = require('playwright-core');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 
-const root = 'http://127.0.0.1:8765/';
+const root = `http://127.0.0.1:${Number(process.env.DA_PREVIEW_PORT || 8765)}/`;
 const output = 'var/shots';
 fs.mkdirSync(output, { recursive: true });
 
@@ -20,7 +20,7 @@ async function check(browser, width, height, reduce) {
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', msg => {if(msg.type()==='error') errors.push(msg.text())});
   page.on('response', r=>{if(r.status()>=400) errors.push(r.status()+' '+r.url())});
-  page.on('requestfailed', r=>errors.push(r.url()+' '+r.failure().errorText));
+  page.on('requestfailed', r=>{errors.push(r.url()+' '+r.failure().errorText);console.error(errors.at(-1))});
   await page.addInitScript(() => {
     window.shifts = 0;
     window.tasks = 0;
@@ -30,9 +30,15 @@ async function check(browser, width, height, reduce) {
     new PerformanceObserver(list=> { window.tasks+=list.getEntries().length }).observe({type:'longtask',buffered:true});
   });
   async function inspect() {
+    await page.evaluate(() => { for(const img of document.images) img.loading='eager'; });
+    await page.waitForFunction(() => [...document.images].every(img=>img.complete));
+    await page.waitForLoadState('networkidle');
     await page.evaluate(async () => {
       await document.fonts.ready;
-      await Promise.all([...document.images].map(img=>{img.loading='eager'; return img.decode()}));
+      await Promise.all([...document.images].map(async img=>{
+        try { await img.decode(); }
+        catch (error) { throw new Error(img.src+' '+error.message); }
+      }));
     });
     const data=await page.evaluate(()=>({
       overflow:document.documentElement.scrollWidth-window.innerWidth,
@@ -94,8 +100,11 @@ async function check(browser, width, height, reduce) {
     const [download]=await Promise.all([page.waitForEvent('download'),page.locator('.download').click()]);
     assert(download.suggestedFilename().endsWith('.txt'));
     await page.goBack();
+    await page.waitForLoadState('networkidle');
     await page.goBack();
+    await page.waitForLoadState('networkidle');
     await page.goForward();
+    await page.waitForLoadState('networkidle');
     assert(page.url().includes('crm-'));
     await page.setViewportSize({width:width===1440?390:1440,height});
     await page.waitForTimeout(250);
@@ -106,6 +115,7 @@ async function check(browser, width, height, reduce) {
   }
   const metrics=[];
   await page.goto(root);
+  await page.waitForLoadState('networkidle');
   const urls=await page.locator('.card a').evaluateAll(nodes=>nodes.map(a=>a.href));
   for (const url of urls) {
     await page.goto(url);

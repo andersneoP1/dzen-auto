@@ -20,11 +20,16 @@ from .demo import SampleWriter, seed
 from .editorial import article, prepare
 from .pipeline import demo, produce
 from .providers import TEXT_PROVIDERS, Router, Unavailable
-from .publishing import export
+from .publishing import assemble, export
 from .quality import process, report
 from .queue import MOSCOW, Blocked, enqueue, schedule, work
 from .research import collect, plan, scan
 from .visuals import attach, concepts, files, illustrate
+
+
+class PreviewServer(ThreadingHTTPServer):
+    # Несколько вкладок одновременно запрашивают локальные шрифты и картинки.
+    request_queue_size = 64
 
 
 def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any]) -> None:
@@ -43,12 +48,30 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     if cmd == "benchmark":
         print(benchmark.compare(db, cfg, tuple(args.providers)))
     elif cmd == "articles":
-        for row in db.execute("""SELECT a.id,t.slot,t.title,a.state,a.revisions,a.quality,
-            count(m.id) AS images,case when a.state='accepted' and count(m.id)<2 then 'visual'
-            when a.state='accepted' then 'export' else null end AS next
+        for row in db.execute(
+            """SELECT a.id,t.slot,coalesce(json_extract(a.draft,'$.title'),t.title) AS title,
+            a.state,a.revisions,a.quality,count(m.id) AS images
             FROM articles a JOIN topics t ON t.id=a.topic_id LEFT JOIN assets m ON m.article_id=a.id
-            GROUP BY a.id ORDER BY a.id DESC LIMIT 50"""):
-            print(json.dumps(dict(row), ensure_ascii=False))
+            WHERE a.demo=? GROUP BY a.id ORDER BY a.id DESC LIMIT 50""",
+            (cfg.demo,),
+        ):
+            item = dict(row)
+            item["next"] = None
+            if row["state"] == "accepted":
+                item["next"] = "visual"
+                if row["images"] == 2:
+                    try:
+                        package = assemble(db, cfg, row["id"])
+                        path = cfg.home / "articles" / f"{row['id']}.json"
+                        item["next"] = "export"
+                        if (
+                            path.is_file()
+                            and path.read_text(encoding="utf-8") == package.json_text()
+                        ):
+                            item["next"] = "author_review"
+                    except (Blocked, OSError, ValueError):
+                        item["next"] = "check"
+            print(json.dumps(item, ensure_ascii=False))
     elif cmd == "demo":
         print(demo(db, cfg))
     elif cmd == "report":
@@ -63,8 +86,14 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
             print(folder / "index.html")
             return 0
         handler = partial(SimpleHTTPRequestHandler, directory=str(folder))
-        with ThreadingHTTPServer(("127.0.0.1", 8765), handler) as server:
-            print("http://127.0.0.1:8765/", flush=True)
+        try:
+            server = PreviewServer(("127.0.0.1", args.port), handler)
+        except OSError:
+            raise Blocked(
+                "Порт недоступен. Выберите другой через --port или укажите --port 0"
+            ) from None
+        with server:
+            print(f"http://127.0.0.1:{server.server_port}/", flush=True)
             server.serve_forever()
     elif cmd == "visual":
         print(illustrate(db, cfg, args.id))
@@ -186,7 +215,10 @@ def main() -> int:
         package.add_argument("id", type=int)
         package.add_argument("--demo", action="store_true")
     for route in ("preview", "build", "articles"):
-        sub.add_parser(route).add_argument("--demo", action="store_true")
+        route_parser = sub.add_parser(route)
+        route_parser.add_argument("--demo", action="store_true")
+        if route == "preview":
+            route_parser.add_argument("--port", type=int, default=8765, help="0 — свободный порт")
     visual = sub.add_parser("visual")
     visual.add_argument("id", type=int)
     visual.add_argument("--demo", action="store_true")

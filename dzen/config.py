@@ -1,3 +1,4 @@
+import ipaddress
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,9 +43,20 @@ def service_url(cfg: Settings, category: str) -> str:
     if cfg.demo:
         return "https://example.org/" + slug
     url = cfg.service_urls.get(category) or cfg.contact_url
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if parts.port not in (443, None):
+            raise Blocked("Для HTTPS используйте стандартный порт")
+    except ValueError:
+        raise Blocked("Некорректный адрес услуги") from None
+    try:
+        public = ipaddress.ip_address(host).is_global
+    except ValueError:
+        public = not host.endswith((".local", ".internal", ".localhost"))
     if (
-        parts.scheme != "https"
+        not public
+        or parts.scheme != "https"
         or not parts.hostname
         or "." not in parts.hostname
         or parts.username is not None

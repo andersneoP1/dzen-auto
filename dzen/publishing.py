@@ -52,6 +52,9 @@ class PreparedArticle:
     schema_version: int = 1
     requires_author_review: bool = True
 
+    def json_text(self) -> str:
+        return json.dumps(asdict(self), ensure_ascii=False, indent=2) + "\n"
+
     @property
     def fingerprint(self) -> str:
         return hashlib.sha256(encode(asdict(self)).encode()).hexdigest()
@@ -141,7 +144,7 @@ def export(db: Connection, cfg: Settings, aid: int) -> Path:
     root = cfg.home / "articles"
     root.mkdir(exist_ok=True)
     path = root / f"{aid}.json"
-    data = json.dumps(asdict(article), ensure_ascii=False, indent=2) + "\n"
+    data = article.json_text()
     if path.is_file() and path.read_text(encoding="utf-8") == data:
         return path
     with NamedTemporaryFile(dir=root, delete=False) as file:

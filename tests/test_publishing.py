@@ -159,3 +159,48 @@ def test_resume_custom_demo_slot(db: Connection, tmp_path: Path) -> None:
     demo(db, cfg)
     root = build(db, cfg)
     assert len(list(root.glob("*.html"))) == 4
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "",
+        "http://example.org",
+        "https://127.0.0.1",
+        "https://example.org/?token=test",
+        "https://a@b.example/home",
+    ],
+)
+def test_invalid_service_link(tmp_path: Path, target: str) -> None:
+    from dzen.config import service_url
+
+    with pytest.raises(Blocked):
+        service_url(Settings(tmp_path, contact_url=target), "CRM")
+
+
+def test_category_link_and_demo_listing(
+    db: Connection, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    import argparse
+
+    from dzen.__main__ import run
+    from dzen.config import service_url
+
+    live = Settings(
+        tmp_path,
+        contact_url="https://example.org",
+        service_urls={"CRM": "https://example.org/lead"},
+    )
+    assert service_url(live, "CRM") == "https://example.org/lead"
+    assert service_url(live, "Процессы") == live.contact_url
+
+    cfg = Settings(tmp_path, demo=True)
+    demo(db, cfg)
+    args = argparse.Namespace(command="articles")
+    run(args, cfg, db)
+    assert all(
+        json.loads(s)["next"] == "author_review" for s in capsys.readouterr().out.splitlines()
+    )
+    (tmp_path / "articles" / "1.json").write_text("{}")
+    run(args, cfg, db)
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["next"] == "export"

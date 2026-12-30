@@ -18,6 +18,15 @@ jobs:
           python-version: '3.13'
           cache: pip
       - run: python -m pip install -r requirements.txt
+      - run: python -m pip check
       - run: ruff check .
       - run: ruff format --check .
       - run: python -m pytest -q
+      - name: Демонстрация без ключей и повторный запуск
+        run: |
+          python -m dzen demo
+          python -m dzen demo
+          python -m dzen articles --demo
+          python -m dzen report 1 --demo
+          python -m dzen build --demo
+          python -m dzen benchmark

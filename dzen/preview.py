@@ -5,7 +5,7 @@ import json
 import math
 import shutil
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Any
@@ -15,7 +15,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .config import Settings
 from .publishing import assemble
-from .queue import Blocked
+from .queue import MOSCOW, Blocked
 
 WEB = Path(__file__).with_name("web")
 BRAND = "Dzen Auto"
@@ -34,7 +34,7 @@ def posts(db: Connection, cfg: Settings, folder: Path) -> list[Post]:
     for (aid,) in ids:
         article = assemble(db, cfg, aid)
         slug = article.key
-        dt = datetime.fromtimestamp(article.created, UTC)
+        dt = datetime.fromtimestamp(article.created, MOSCOW)
         post: Post = dict(
             title=article.title,
             description=article.description,
