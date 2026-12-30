@@ -164,8 +164,8 @@ class BudgetGuard:
             if cooldown > now:
                 raise Unavailable("Квота или пауза провайдера", until=cooldown)
             row = self.db.execute(
-                "INSERT INTO usage(provider,model,task,started) VALUES(?,?,?,?) RETURNING id",
-                (name, spec.model, task, now),
+                "INSERT INTO usage(provider,model,task,started,scope) VALUES(?,?,?,?,?) RETURNING id",
+                (name, spec.model, task, now, self.cfg.scope),
             ).fetchone()
             return row[0]
 
@@ -272,16 +272,26 @@ class BudgetGuard:
 
 
 class Router:
-    def __init__(self, db: Connection, cfg: Settings, transport: httpx.BaseTransport | None = None):
+    def __init__(
+        self,
+        db: Connection,
+        cfg: Settings,
+        transport: httpx.BaseTransport | None = None,
+        *,
+        order: tuple[str, ...] = TEXT_PROVIDERS,
+    ):
+        if len(set(order)) != len(order) or not set(order) <= set(TEXT_PROVIDERS):
+            raise Blocked("Недопустимый список авторов")
         self.guard = BudgetGuard(db, cfg)
         self.transport = transport
+        self.order = order
 
     def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
         if task not in TASKS | {"notes"} or not 1 <= len(prompt) <= 24000:
             raise Blocked("Неизвестная задача или длина запроса")
         if PRIVATE.search(prompt):
             raise Blocked("В запросе обнаружены контактные данные или секретный параметр")
-        route = ("ollama",) if task == "notes" else TEXT_PROVIDERS
+        route = ("ollama",) if task == "notes" else self.order
         enabled = [n for n in route if n != exclude and self.guard.enabled(n)]
         if not enabled:
             raise Blocked("Нет разрешённого бесплатного провайдера для этой роли")
@@ -331,15 +341,26 @@ class Router:
             else:
                 content = out["choices"][0]["message"]["content"]
                 tokens = out.get("usage", {}).get("total_tokens", 0)
-            if not isinstance(content, str) or not content.strip() or not isinstance(tokens, int):
+            if (
+                not isinstance(content, str)
+                or not content.strip()
+                or type(tokens) is not int
+                or not 0 <= tokens <= 10_000_000
+            ):
                 raise ValueError
         except (IndexError, KeyError, AttributeError, TypeError, ValueError):
             self.guard.finish(req, "invalid_schema")
             raise InvalidReply from None
-        self.guard.finish(req, "ok", tokens)
         reported = out.get("model") or out.get("modelVersion")
         if not isinstance(reported, str) or not re.fullmatch(
             r"[a-zA-Z0-9._:/@+-]{1,160}", reported
         ):
             reported = None
+        if PRIVATE.search(content) or any(
+            len(value) >= 8 and (value in content or value in (reported or ""))
+            for value in self.guard.cfg.keys.values()
+        ):
+            self.guard.finish(req, "private_response", tokens)
+            raise InvalidReply("Ответ не прошёл проверку конфиденциальности")
+        self.guard.finish(req, "ok", tokens)
         return Reply(content.strip(), name, reported or spec.model, tokens or None, reported)

@@ -153,6 +153,7 @@ def candidate(
 
 
 def check(cfg: Settings, name: str) -> str:
+    cfg = replace(cfg, scope="007.2")
     with closing(connect(cfg.home)) as db:
         if name in ("ollama", "cloudflare"):
             names = BudgetGuard(db, cfg).discover(name)

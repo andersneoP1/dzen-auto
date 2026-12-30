@@ -28,6 +28,7 @@ class Settings:
     primary_domains: tuple[str, ...] = ()
     enrich: bool = False
     service_urls: dict[str, str] = field(default_factory=dict)
+    scope: str = ""
 
 
 SERVICES = {

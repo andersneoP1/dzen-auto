@@ -55,3 +55,64 @@ def test_comparison_has_no_fallback_or_editorial_side_effects(
         assert a["diagnostics"]["review"] is None and not a["diagnostics"]["approved"]
         assert b["status"] == "unavailable" and "diagnostics" not in b
     assert db.execute("SELECT count(*) FROM articles").fetchone()[0] == 0
+
+
+def test_persistent_real_cases_resume(
+    db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dzen.benchmark import ranking, trials
+
+    names = ("openrouter", "groq")
+    cfg = Settings(
+        tmp_path, confirmed=frozenset(names), keys=dict.fromkeys(names, "test"), scope="test"
+    )
+    calls = []
+    now = [100000]
+    monkeypatch.setattr("dzen.providers.time.time", lambda: now[0])
+
+    def mock(request: httpx.Request) -> httpx.Response:
+        assert not db.in_transaction
+        calls.append(request.url.host)
+        if len(calls) == 2:
+            return httpx.Response(429, headers={"retry-after": "180"})
+        question = json.loads(request.content)["messages"][0]["content"]
+        if "полем keep" in question:
+            answer = {"keep": [False, True, True, request.url.host == "openrouter.ai"]}
+        else:
+            data = json.loads(question.split("ДАННЫЕ\n")[-1])
+            ref = data["sources"][0]
+            answer = {
+                "title": data["topic"],
+                "description": "Текст",
+                "cta": "Обсудите схему.",
+                "sections": [{"heading": "Сверка", "steps": ["Проверьте очередь."]}],
+                "evidence": [{"url": ref["url"], "quote": ref["body"]}],
+            }
+        return httpx.Response(
+            200,
+            json={
+                "model": "test/model",
+                "choices": [{"message": {"content": json.dumps(answer, ensure_ascii=False)}}],
+            },
+        )
+
+    original = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: original(**(kw | {"transport": httpx.MockTransport(mock)}))
+    )
+    assert trials(db, cfg, names) == [] and not calls
+    first = trials(db, cfg, names, run=True)
+    assert len(calls) == 5 and ranking(first)[1] == ()
+    assert trials(db, cfg, names, run=True) == first and len(calls) == 5
+    now[0] += 180
+    second = trials(db, cfg, names, run=True)
+    assert len(second) == 8 and len(calls) == 9
+    assert trials(db, cfg, names, run=True) == second and len(calls) == 9
+    assert db.execute("SELECT count(*) FROM usage WHERE scope='test'").fetchone()[0] == 9
+    for a, b in zip(second[::2], second[1::2], strict=True):
+        assert a["prompt_sha256"] == b["prompt_sha256"]
+    summary, order = ranking(second)
+    assert len(order) == 2 and len(set(order)) == 2
+    assert [s["editor_hits"] for s in summary] == [3, 4]
+    assert all(r["tokens"] is None and r["tokens_n"] == 0 for r in summary)
+    assert db.execute("SELECT count(*) FROM articles").fetchone()[0] == 0
