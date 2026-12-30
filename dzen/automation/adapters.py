@@ -101,6 +101,15 @@ def original_preview(article: PreparedArticle, approved: bool) -> bytes:
     )
 
 
+def matches(path: Path, content: bytes) -> bool:
+    return (
+        not path.is_symlink()
+        and path.is_file()
+        and path.stat().st_size == len(content)
+        and path.read_bytes() == content
+    )
+
+
 def bundle(article: PreparedArticle, root: Path, *, approved: bool = False) -> Path:
     """Сборка в отдельной папке. Уже переданный или исправленный вручную каталог не затираем."""
     data = materials(article, root)
@@ -114,9 +123,11 @@ def bundle(article: PreparedArticle, root: Path, *, approved: bool = False) -> P
     manifest["source_fingerprint"] = article.fingerprint
     manifest["local_approval"] = approved
     data["blocks.json"] = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
-    folder = root / ("handoff" if approved else "proofs") / str(article.article_id)
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = root.resolve() / ("handoff" if approved else "proofs") / str(article.article_id)
     target = folder / article.fingerprint
+    if target.resolve() != target or target.is_junction() or target.is_symlink():
+        raise Blocked("Каталог передачи должен находиться в рабочей папке")
+    folder.mkdir(parents=True, exist_ok=True)
     if not target.exists():
         with TemporaryDirectory(dir=folder) as temp:
             staging = Path(temp) / "bundle"
@@ -130,19 +141,13 @@ def bundle(article: PreparedArticle, root: Path, *, approved: bool = False) -> P
                     raise
     # Оставляем старые пакеты побайтно неизменными, включая исходный просмотр 008–013.
     preview = target / "preview.html"
-    if (
-        approved
-        and not target.is_symlink()
-        and not preview.is_symlink()
-        and preview.is_file()
-        and preview.read_bytes() == (legacy := original_preview(article, True))
-    ):
+    if approved and matches(preview, legacy := original_preview(article, True)):
         data["preview.html"] = legacy
     if (
         not target.is_dir()
         or target.is_symlink()
         or set(p.name for p in target.iterdir()) != data.keys()
-        or any((target / k).is_symlink() or (target / k).read_bytes() != v for k, v in data.items())
+        or any(not matches(target / name, content) for name, content in data.items())
     ):
         raise Blocked("Каталог передачи изменён. Сохраните его отдельно и сверьте вручную")
     return target

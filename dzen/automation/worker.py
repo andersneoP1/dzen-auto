@@ -104,19 +104,6 @@ def step(db: Connection, base: Settings, *, at: int | None = None) -> str:
         return "recovery"
     if recheck(db, cfg, now):
         return "review"
-    if db.execute(
-        """SELECT 1 FROM jobs WHERE kind=? AND
-           ((state IN ('ready','waiting') AND due<=?) OR (state='running' AND lease<=?))""",
-        (studio.JOB, now, now),
-    ).fetchone():
-        result = work(
-            db,
-            lambda kind, data: handle(db, cfg, kind, data, at=at),
-            at,
-            only_kind=studio.JOB,
-        )
-        if result:
-            return result
     for row in db.execute(
         """SELECT article_id,revision,adapter FROM publications WHERE state='queued'
             AND due<=? AND demo=? ORDER BY due,article_id LIMIT 5""",
@@ -132,6 +119,20 @@ def step(db: Connection, base: Settings, *, at: int | None = None) -> str:
         except Blocked:
             # До разрешения конфликта материал остаётся в календаре. Напоминание идёт автору.
             continue
+    # Наступивший срок согласованной передачи важнее дополнительного запуска Chromium.
+    if db.execute(
+        """SELECT 1 FROM jobs WHERE kind=? AND
+           ((state IN ('ready','waiting') AND due<=?) OR (state='running' AND lease<=?))""",
+        (studio.JOB, now, now),
+    ).fetchone():
+        result = work(
+            db,
+            lambda kind, data: handle(db, cfg, kind, data, at=at),
+            at,
+            only_kind=studio.JOB,
+        )
+        if result:
+            return result
     if cfg.demo:
         return "idle"
     schedule(db, cfg.daily, rel.local(now))

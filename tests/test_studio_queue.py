@@ -262,3 +262,29 @@ def test_failed_preflight_keeps_approved_queue_entry(
         rel.dispatch(db, ready, 1, 3, at=NOW)
     assert ed.get(db, 1) == queued
     assert not (ready.home / "handoff").exists()
+
+
+def test_due_handoff_precedes_rehearsal_and_rechecks_local_files(db: Connection, ready: Settings):
+    setting(db, ready, 1, "mode", "running")
+    ed.prepare(db, ready, 2, at=NOW)
+    studio.plan(db, ready, 2, 1, Mode.DRY_RUN, local_editor=False, due=NOW, now=NOW)
+    ed.decide(db, ready, 1, 1, True, NOTE, at=NOW)
+    rel.schedule_release(db, ready, 1, 2, NOW, at=NOW)
+    assert step(db, ready, at=NOW) == "handoff"
+    assert studio.checks(db, 2, 1)[0]["state"] == "ready"
+    saved = ed.get(db, 1)
+    result = studio.run(db, ready, 1, 3, Mode.MANUAL, local_editor=False, now=NOW)
+    assert result["state"] == "handoff"
+    folder = Path(result["folder"])
+    html = folder / "preview.html"
+    original = html.read_bytes()
+    html.write_bytes(original + b"author")
+    with pytest.raises(Blocked, match="изменён"):
+        studio.run(db, ready, 1, 3, Mode.MANUAL, local_editor=False, now=NOW)
+    assert html.read_bytes() == original + b"author"
+    assert ed.get(db, 1) == saved
+    assert len(list(folder.parent.iterdir())) == 1
+    html.write_bytes(original)
+    setting(db, ready, 2, "mode", "emergency")
+    with pytest.raises(Blocked, match="аварийную"):
+        studio.run(db, ready, 1, 3, Mode.MANUAL, local_editor=False, now=NOW)

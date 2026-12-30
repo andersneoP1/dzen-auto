@@ -51,3 +51,23 @@ def test_references_and_markup_do_not_enter_the_script(db: Connection, tmp_path:
     assert "alert(" not in page.select_one("script").get_text()
     policy = page.select_one('meta[http-equiv="Content-Security-Policy"]')["content"]
     assert "default-src 'none'" in policy and "script-src 'sha256-" in policy
+
+
+def test_handoff_does_not_follow_redirected_output(
+    db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cfg = Settings(tmp_path, demo=True)
+    demo(db, cfg)
+    article = assemble(db, cfg, 1)
+    resolve = Path.resolve
+
+    def redirect(path, *args, **kwargs):
+        if "handoff" in path.parts:
+            return tmp_path / "other" / path.name
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", redirect)
+    with pytest.raises(Blocked, match="рабочей папке"):
+        bundle(article, tmp_path, approved=True)
+    assert not (tmp_path / "handoff").exists()
+    assert not (tmp_path / "other").exists()

@@ -146,6 +146,12 @@ def dispatch(
     row = get(db, aid)
     mode = "test" if test else "manual"
     if row["adapter"] == mode and row["state"] in PENDING | {"published", "simulated", "blocked"}:
+        if not test and row["state"] == "handoff":
+            # Повторный запрос выдачи сверяет все пять файлов с этой же версией.
+            if control(db)["mode"] == "emergency":
+                raise Blocked("Сначала снимите аварийную блокировку")
+            check_approval(db, cfg, row)
+            bundle(package(db, cfg, row), cfg.home, approved=True)
         return row
     expect(row, expected, {"queued"})
     now = seconds(at)

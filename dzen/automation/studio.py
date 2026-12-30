@@ -93,6 +93,8 @@ def run(
         if simulate_at is not None:
             raise Blocked("Для ручного переноса используйте календарь выпуска")
         row = rel.dispatch(db, cfg, aid, revision, at=now)
+        if row["state"] != "handoff":
+            raise Blocked("Выпуск уже сверяли со Студией. Проверьте текущее состояние")
         return {
             "state": row["state"],
             "revision": row["revision"],
