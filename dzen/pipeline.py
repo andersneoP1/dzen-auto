@@ -48,7 +48,7 @@ def produce(db: Connection, cfg: Settings, slot: str) -> None:
         ):
             raise Unavailable("Не удалось обновить ленты")
     service_url(cfg, take(db, slot)["category"])
-    aid = process(db, writer, slot, lt=cfg.languagetool)
+    aid = process(db, writer, slot, lt=cfg.languagetool, semantic=cfg.semantic)
     illustrate(db, cfg, aid)
     if len(files(db, cfg, aid)) != 2:
         raise AwaitingImages("Ожидание обеих иллюстраций", delay=3600)

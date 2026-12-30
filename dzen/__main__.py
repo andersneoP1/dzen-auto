@@ -20,7 +20,7 @@ from .editorial import article, prepare
 from .pipeline import demo, produce
 from .providers import Router, Unavailable
 from .publishing import export
-from .quality import process
+from .quality import process, report
 from .queue import MOSCOW, Blocked, enqueue, schedule, work
 from .research import collect, plan, scan
 from .visuals import attach, concepts, files, illustrate
@@ -48,6 +48,8 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
             print(json.dumps(dict(row), ensure_ascii=False))
     elif cmd == "demo":
         print(demo(db, cfg))
+    elif cmd == "report":
+        print(json.dumps(report(db, args.id), ensure_ascii=False, indent=2))
     elif cmd == "export":
         print(export(db, cfg, args.id))
     elif cmd in ("preview", "build"):
@@ -86,6 +88,7 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
             args.slot,
             demo=cfg.demo,
             lt=cfg.languagetool,
+            semantic=cfg.semantic,
         )
         print(aid, "accepted")
     elif cmd == "draft":
@@ -170,9 +173,10 @@ def main() -> int:
     ):
         sub.add_parser(cmd)
     sub.add_parser("demo")
-    package = sub.add_parser("export")
-    package.add_argument("id", type=int)
-    package.add_argument("--demo", action="store_true")
+    for command in ("export", "report"):
+        package = sub.add_parser(command)
+        package.add_argument("id", type=int)
+        package.add_argument("--demo", action="store_true")
     for route in ("preview", "build", "articles"):
         sub.add_parser(route).add_argument("--demo", action="store_true")
     visual = sub.add_parser("visual")

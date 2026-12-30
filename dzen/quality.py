@@ -7,20 +7,23 @@ from sqlite3 import Connection, Row
 from typing import Any
 
 import httpx
+from humanizer_ru.scan_soft_signals import analyze
 from rapidfuzz import fuzz
 
 from .editorial import article, encode, prepare, sources, valid_draft
+from .privacy import PRIVATE
 from .providers import Unavailable, Writer
 from .queue import Blocked
-from .semantics import morph, signature
+from .research import public_url
+from .semantics import concepts, morph, signature, similarity
 
 MAX_REVISIONS = 2
 CLICHE = re.compile(
-    r"в современном мире|уникальн|на сегодняшний день|ни для кого не секрет|вывед\w* на новый уровень|следует отметить|важно понимать|таким образом|инновационн|в эпоху|это не просто|революционн",
+    r"в современном мире|уникальн|на сегодняшний день|ни для кого не секрет|вывед\w* на новый уровень|следует отметить|важно понимать|таким образом|инновационн|в эпоху|это не просто|революционн|в заключение|подвед[её]м итоги|давайте разбер[её]мся|погрузимся|неотъемлемой частью|мощный инструмент|в рамках данной статьи|как языковая модель|вот (?:ваша|готовая) статья|раскр[оы]йте потенциал|стоит отметить|играет ключевую роль",
     re.I,
 )
 CLAIM = re.compile(
-    r"\d|[%₽$@<>]|https?://|\b(гарант\w*|окуп\w*|всегда|никогда|обязан\w*|доказан\w*|статистик\w*|закон\w*|удво\w*|увелич\w*|ускоря\w*|сокраща\w*|уменьша\w*|улучш\w*|исключает|обеспечива\w*|снижает|повышает|наш\w*|отзыв\w*|кейс\w*|миллион\w*|рубл\w*|выручк\w*|прибыл\w*|экономит|лучший|бесплатн\w*|процент\w*|обеща\w*)\b",
+    r"[%₽$@<>]|https?://|\b(гарант\w*|окуп\w*|всегда|никогда|обязан\w*|доказан\w*|статистик\w*|закон\w*|удво\w*|увелич\w*|ускоря\w*|сокраща\w*|уменьша\w*|улучш\w*|исключает|обеспечива\w*|снижает|повышает|наш\w*|отзыв\w*|кейс\w*|миллион\w*|рубл\w*|выручк\w*|прибыл\w*|экономит|лучший|бесплатн\w*|процент\w*|обеща\w*|добил\w*|добились|вырос\w*|сэконом\w*|автоматически|позволяет|поддерживает|гарантированно|встроенн\w*)\b",
     re.I,
 )
 GRAMMAR = re.compile(
@@ -35,6 +38,12 @@ def evidence_errors(draft: dict, refs: list[dict]) -> list[str]:
     errors = []
     for item in draft["evidence"]:
         url, quote = item["url"], item["quote"]
+        try:
+            public_url(url)
+        except ValueError:
+            errors.append("Недопустимый адрес источника")
+        if PRIVATE.search(quote):
+            errors.append("Контактные данные в цитате")
         body = " ".join(lookup.get(url, "").split())
         sentences = re.split(r"(?<=[.!?])\s+", body)
         if (
@@ -67,13 +76,113 @@ def grammar(text: str) -> list[str]:
         raise Unavailable("Не ответил локальный LanguageTool") from None
 
 
-def assess(
-    draft: dict, refs: list[dict], review: dict, history: list[dict], *, lt: bool = False
-) -> list[str]:
+FILLERS = set(
+    "это очень просто также конечно весьма довольно вообще именно буквально действительно безусловно фактически очевидно несомненно поистине".split()
+)
+NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+COUNT = re.compile(r"\b(\d+)\s+(?:шаг(?:а|ов)?|раздел(?:а|ов)?|пункт(?:а|ов)?)\b", re.I)
+
+
+def numbers(draft: dict, quotes: dict[str, str]) -> list[dict]:
+    """Совпадение одной цифры в источнике ещё не подтверждает связанное утверждение."""
+    result = []
+    for position, part in enumerate([draft["title"], *prose(draft)]):
+        for match in NUMBER.finditer(part):
+            reason = None
+            if part in quotes:
+                reason = quotes[part]
+            elif position == 0 and any(
+                n.start(1) == match.start() and n.group(1) == str(len(draft["sections"]))
+                for n in COUNT.finditer(part)
+            ):
+                reason = "число разделов"
+            result.append(dict(number=match.group(), part=position, basis=reason))
+    for quote, url in quotes.items():
+        result.extend(dict(number=n, part="цитата", basis=url) for n in NUMBER.findall(quote))
+    return result
+
+
+def duplicates(draft: dict, history: list[dict], semantic: bool) -> dict:
+    best = {"id": None, "title": None, "similarity": 0.0, "field": None}
+
+    def abstract(obj: dict) -> str:
+        return " ".join([obj["description"], *(s["heading"] for s in obj["sections"])])
+
+    for old in history:
+        scores = {
+            "заголовок": similarity(draft["title"], old["title"], semantic=semantic),
+            "композиция": similarity(abstract(draft), abstract(old), semantic=semantic),
+            "текст": fuzz.ratio(signature(" ".join(prose(draft))), signature(" ".join(prose(old))))
+            / 100,
+            "слова заголовка": fuzz.ratio(signature(draft["title"]), signature(old["title"])) / 100,
+        }
+        limits = {"заголовок": 0.87, "композиция": 0.92, "текст": 0.85, "слова заголовка": 0.86}
+        for field, score in scores.items():
+            duplicate = score >= limits[field]
+            if (duplicate and not best.get("duplicate")) or (
+                duplicate == bool(best.get("duplicate")) and score > best["similarity"]
+            ):
+                best = dict(
+                    id=old.get("id"),
+                    title=old["title"],
+                    field=field,
+                    similarity=round(score, 4),
+                    threshold=limits[field],
+                    duplicate=duplicate,
+                )
+    return dict(
+        compared=len(history),
+        method="MiniLM + словарь" if semantic else "словарь",
+        nearest=best if history else None,
+        duplicate=bool(best.get("duplicate")),
+    )
+
+
+def statements(parts: list[str], quotes: dict[str, str]) -> list[str]:
+    """Отмечаем самостоятельное сообщение о результате, даже без чисел."""
+    found = []
+    for part in parts:
+        for sentence in re.split(r"(?<=[.!?])\s+", part):
+            if sentence in quotes or sentence.endswith("?"):
+                continue
+            words = re.findall(r"[а-яё]+", sentence.lower())
+            if not words or words[0] in ("если", "когда", "пока", "чтобы"):
+                continue
+            for word in words:
+                parses = morph().parse(word)
+                if any("impr" in p.tag for p in parses) or "INFN" in parses[0].tag:
+                    break
+                if "indc" in parses[0].tag:
+                    found.append(sentence)
+                    break
+    return found
+
+
+def evaluate(
+    draft: dict,
+    refs: list[dict],
+    review: dict | None,
+    history: list[dict],
+    *,
+    topic: str = "",
+    lt: bool = False,
+    semantic: bool = False,
+) -> dict:
+    """Без независимой рецензии допустим только диагностический режим сравнения."""
     if not valid_draft(draft):
-        return ["Неверная структура или отсутствуют источники"]
-    errors = evidence_errors(draft, refs)
-    if (
+        return {"errors": ["Неверная структура или отсутствуют источники"], "approved": False}
+    errors = []
+    evidence = []
+    quotes = {}
+    for evidence_item in draft["evidence"]:
+        issues = evidence_errors({"evidence": [evidence_item]}, refs)
+        if not issues:
+            quotes[evidence_item["quote"]] = evidence_item["url"]
+        evidence.append({**evidence_item, "matched": not issues})
+    errors.extend(evidence_errors(draft, refs))
+    if len(quotes) != len(evidence):
+        errors.append("Перепроверьте цитаты и исключите одинаковые выдержки")
+    if review is not None and (
         review.get("approved") is not True
         or review.get("issues") != []
         or review.get("unsupported") != []
@@ -82,21 +191,33 @@ def assess(
     title = draft["title"]
     parts = prose(draft)
     text = "\n".join([title, *parts])
-    if (
-        not re.match("^(Как|Что) ", title)
-        or not 22 <= len(title) <= 75
-        or not 75 <= len(draft["description"]) <= 165
-    ):
+    if not 22 <= len(title) <= 75 or not 75 <= len(draft["description"]) <= 165:
         errors.append("Исправьте заголовок и анонс")
-    if CLAIM.search(text):
-        errors.append("Возможное утверждение вне цитаты")
+    if title.isupper() or re.search(
+        r"срочно|шок|сенсаци|вы не поверите|секрет успеха", title, re.I
+    ):
+        errors.append("Уберите кликбейт из заголовка")
+    if topic and not concepts(topic) & concepts(text):
+        errors.append("Текст не связан с выбранной темой")
+    for item in evidence:
+        if not concepts(item["quote"]) & concepts(text + " " + topic):
+            errors.append("Нет связи цитаты с задачей статьи")
+    digits = numbers(draft, quotes)
+    if any(n["basis"] is None for n in digits):
+        errors.append("Обоснуйте числа точной цитатой или количеством разделов")
+    if any(CLAIM.search(p) for p in [title, *parts] if p not in quotes) or PRIVATE.search(text):
+        errors.append("Возможное утверждение вне цитаты или контактные данные")
+    unsupported = statements(parts, quotes)
+    if unsupported:
+        errors.append("Подтвердите фактическое утверждение или предложите проверку")
     if CLICHE.search(text):
         errors.append("Уберите штампы и общие фразы")
-    if GRAMMAR.search(text) or any(not p[0].isupper() for p in parts):
+    if GRAMMAR.search(text) or any(p[0].islower() for p in [title, *parts]):
         errors.append("Проверьте орфографию и пунктуацию")
+    words = re.findall(r"\b\w+\b", text.lower())
     if (
         len(draft["sections"]) < 3
-        or len(text.split()) < 170
+        or len(words) < 170
         or any(len(sec["steps"]) < 2 for sec in draft["sections"])
     ):
         errors.append("Не хватает конкретных шагов")
@@ -104,48 +225,58 @@ def assess(
         "если|при сбое|в случае", text, re.I
     ):
         errors.append("Нужны критерий проверки и действие при сбое")
-    if (
-        sum(
-            w.lower()
-            in {
-                "это",
-                "очень",
-                "просто",
-                "также",
-                "конечно",
-                "весьма",
-                "довольно",
-                "вообще",
-                "именно",
-            }
-            for w in text.split()
-        )
-        > len(text.split()) * 0.05
-    ):
+    fillers = sum(w in FILLERS for w in words) / max(1, len(words))
+    if fillers > 0.05:
         errors.append("Уберите лишние вводные слова")
+    soft = analyze(text, plain_text=True)
+    if soft["features_total"] >= 6 and soft["categories_total"] >= 2:
+        errors.append("Переработайте шаблонные обороты и композицию")
+    repeated = []
     signatures = []
-    for part in parts:
-        first = part.split()[0].strip(".,")
-        if not any({"impr", "plur"} in p.tag for p in morph().parse(first)) or re.search(
-            r"[.!?].|[\n;]", part
-        ):
-            errors.append("Оставьте одно действие в повелительной форме")
-        if len(part.split()) > 32:
-            errors.append("Сократите длинные предложения")
+    for index, part in enumerate(parts):
+        if len(part.split()) > 45 or len(re.findall(r"[.!?](?:\s|$)", part)) > 3:
+            errors.append("Сократите длинные абзацы")
         sig = signature(part)
-        if any(fuzz.ratio(sig, other) >= 85 for other in signatures):
-            errors.append("Повтор мысли внутри материала")
+        for previous, other in enumerate(signatures):
+            if (sig and fuzz.ratio(sig, other) >= 88) or (
+                len(sig.split()) >= 5 and similarity(part, parts[previous]) >= 0.95
+            ):
+                repeated.append([previous + 1, index + 1])
         signatures.append(sig)
-    for old in history:
-        if (
-            fuzz.ratio(signature(title), signature(old["title"])) >= 84
-            or fuzz.ratio(signature(text), signature(" ".join(prose(old)))) >= 85
-        ):
-            errors.append("Материал повторяет выпущенную статью")
-            break
+    if repeated:
+        errors.append("Повтор мысли внутри материала")
+    archive = duplicates(draft, history, semantic)
+    if archive["duplicate"]:
+        errors.append("Материал повторяет принятую статью")
     if lt:
         errors.extend(grammar(text))
-    return list(dict.fromkeys(errors))
+    return dict(
+        version=2,
+        errors=list(dict.fromkeys(errors)),
+        approved=not errors and review is not None,
+        metrics=dict(
+            words=len(words),
+            title_length=len(title),
+            description_length=len(draft["description"]),
+            sections=len(draft["sections"]),
+            paragraphs=len(parts) - 2 - len(draft["sections"]),
+            filler_share=round(fillers, 4),
+        ),
+        evidence=evidence,
+        numbers=digits,
+        review=review,
+        archive=archive,
+        unsupported=unsupported,
+        repeated_parts=repeated,
+        humanizer=soft,
+        languagetool=lt,
+    )
+
+
+def assess(
+    draft: dict, refs: list[dict], review: dict, history: list[dict], *, lt: bool = False
+) -> list[str]:
+    return evaluate(draft, refs, review, history, lt=lt)["errors"]
 
 
 def fingerprint(row: Row) -> str:
@@ -159,6 +290,53 @@ def fingerprint(row: Row) -> str:
     ).hexdigest()
 
 
+def sources_hash(refs: list[dict]) -> str:
+    return hashlib.sha256(encode(refs).encode()).hexdigest()
+
+
+def report(db: Connection, aid: int) -> dict:
+    row = article(db, aid)
+    results = []
+    for check in db.execute("SELECT * FROM checks WHERE article_id=? ORDER BY revision", (aid,)):
+        details = json.loads(check["report"])
+        if isinstance(details, list):
+            details = {"version": 1, "errors": details}
+        results.append({"revision": check["revision"], "checked": check["checked"], **details})
+    audit = None
+    admission = False
+    if row["state"] == "accepted":
+        try:
+            verified(db, aid)
+            admission = True
+            if not results or results[-1]["version"] == 1:
+                audit = evaluate(
+                    json.loads(row["draft"]),
+                    sources(db, row["topic_id"]),
+                    json.loads(row["review"]),
+                    [],
+                    topic=row["topic"],
+                )
+        except Blocked:
+            pass
+    return dict(
+        article_id=aid,
+        topic=row["topic"],
+        format=row["format"],
+        demo=bool(row["demo"]),
+        state=row["state"],
+        text_verified=admission,
+        legacy_diagnostics=audit,
+        requires_author_review=True,
+        images=[
+            dict(r)
+            for r in db.execute(
+                "SELECT role,origin,license,width,height FROM assets WHERE article_id=?", (aid,)
+            )
+        ],
+        checks=results,
+    )
+
+
 def verified(db: Connection, aid: int) -> Row:
     row = article(db, aid)
     if (
@@ -168,13 +346,22 @@ def verified(db: Connection, aid: int) -> Row:
         or row["author"] == row["reviewer"]
     ):
         raise Blocked("Нет действующего допуска")
-    if evidence_errors(json.loads(row["draft"]), sources(db, row["topic_id"])):
+    refs = sources(db, row["topic_id"])
+    if (row["sources_hash"] and sources_hash(refs) != row["sources_hash"]) or evidence_errors(
+        json.loads(row["draft"]), refs
+    ):
         raise Blocked("Утрачен источник")
     return row
 
 
 def process(
-    db: Connection, writer: Writer, slot: str, *, demo: bool = False, lt: bool = False
+    db: Connection,
+    writer: Writer,
+    slot: str,
+    *,
+    demo: bool = False,
+    lt: bool = False,
+    semantic: bool = False,
 ) -> int:
     while True:
         aid = prepare(db, writer, slot, demo=demo)
@@ -185,25 +372,54 @@ def process(
         if row["state"] != "reviewed":
             raise Blocked("Отклонённая статья")
         history = [
-            json.loads(r[0])
+            json.loads(r["draft"]) | {"id": r["id"]}
             for r in db.execute(
-                "SELECT draft FROM articles WHERE state='accepted' ORDER BY id DESC LIMIT 100"
+                "SELECT id,draft FROM articles WHERE state='accepted' AND demo=? ORDER BY id DESC",
+                (demo,),
             )
         ]
         review: dict[str, Any] = json.loads(row["review"])
-        errors = assess(
-            json.loads(row["draft"]), sources(db, row["topic_id"]), review, history, lt=lt
+        refs = sources(db, row["topic_id"])
+        details = evaluate(
+            json.loads(row["draft"]),
+            refs,
+            review,
+            history,
+            lt=lt,
+            semantic=semantic,
+            topic=row["topic"],
         )
-        report = encode(errors)
+        details.update(
+            author=row["author"],
+            model=row["model"],
+            reviewer=row["reviewer"],
+            reviewer_model=row["reviewer_model"],
+            fingerprint=fingerprint(row),
+        )
+        errors = details["errors"]
+        summary = encode(errors)
         with db:
+            db.execute("BEGIN IMMEDIATE")
+            current = article(db, aid)
+            if (
+                current["state"] != "reviewed"
+                or fingerprint(current) != fingerprint(row)
+                or db.execute(
+                    "SELECT count(*) FROM articles WHERE state='accepted' AND demo=?", (demo,)
+                ).fetchone()[0]
+                != len(history)
+            ):
+                continue
+            if refs != sources(db, row["topic_id"]):
+                raise Blocked("Источники изменены во время проверки")
             db.execute(
                 "INSERT INTO checks(article_id,revision,report) VALUES(?,?,?)",
-                (aid, row["revisions"], report),
+                (aid, row["revisions"], encode(details)),
             )
             if not errors:
                 db.execute(
-                    "UPDATE articles SET state='accepted',quality=?,approved_hash=? WHERE id=?",
-                    (report, fingerprint(row), aid),
+                    "UPDATE articles SET state='accepted',quality=?,approved_hash=?,sources_hash=? WHERE id=?",
+                    (summary, fingerprint(row), sources_hash(refs), aid),
                 )
                 db.execute("UPDATE topics SET state='accepted' WHERE id=?", (row["topic_id"],))
                 return aid
@@ -211,9 +427,9 @@ def process(
                 review["local"] = errors
                 db.execute(
                     "UPDATE articles SET state='revision',quality=?,review=?,revisions=revisions+1 WHERE id=?",
-                    (report, encode(review), aid),
+                    (summary, encode(review), aid),
                 )
                 continue
-            db.execute("UPDATE articles SET state='rejected',quality=? WHERE id=?", (report, aid))
+            db.execute("UPDATE articles SET state='rejected',quality=? WHERE id=?", (summary, aid))
             db.execute("UPDATE topics SET state='rejected' WHERE id=?", (row["topic_id"],))
         raise Blocked("Материал отклонён после двух доработок")

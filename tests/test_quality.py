@@ -77,3 +77,74 @@ def test_negative(db: Connection, case: str) -> None:
         json.loads(a["review"]),
         [d] if case == "archive" else [],
     )
+
+
+def test_evidence_and_structural_numbers(db: Connection) -> None:
+    from dzen.quality import evaluate
+
+    seed(db)
+    row = verified(db, process(db, SampleWriter(), "x", demo=True))
+    draft = json.loads(row["draft"])
+    draft["title"] = "4 шага для проверки формы на сайте и заявки в CRM"
+    quote = "В форме CRM доступны 12 полей для заполнения."
+    refs = [{"url": SAMPLES[0].url, "body": quote}]
+    draft["evidence"][0]["quote"] = quote
+    review = json.loads(row["review"])
+    result = evaluate(draft, refs, review, [])
+    assert result["approved"] and len(result["numbers"]) == 2
+    assert {e["basis"] for e in result["numbers"]} == {"число разделов", SAMPLES[0].url}
+    draft["title"] = "5 шагов для проверки формы на сайте"
+    assert not evaluate(draft, refs, review, [])["approved"]
+    draft["title"] = "Проверка формы на сайте перед запуском CRM"
+    draft["sections"][0]["steps"][1] = "Передайте заявку за 12 минут в отдел продаж."
+    assert any("числа" in e for e in assess(draft, refs, review, []))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "CRM хранит все входящие сообщения.",
+        "Мы настроили это для сети салонов.",
+        "Давайте разберёмся в этом вопросе.",
+        "Как языковая модель, я рекомендую внедрить CRM.",
+    ],
+)
+def test_empty_or_unverified_claims(db: Connection, bad: str) -> None:
+    seed(db)
+    row = verified(db, process(db, SampleWriter(), "x", demo=True))
+    draft = json.loads(row["draft"])
+    draft["sections"][0]["steps"][0] = bad
+    assert assess(
+        draft, [{"url": SAMPLES[0].url, "body": SAMPLES[0].body}], json.loads(row["review"]), []
+    )
+
+
+def test_detailed_report_and_changed_context(db: Connection) -> None:
+    from dzen.quality import report
+
+    seed(db)
+    for i in range(3):
+        process(db, SampleWriter(), str(i), demo=True)
+    data = report(db, 2)
+    assert data["text_verified"] and data["demo"]
+    details = data["checks"][0]
+    assert details["reviewer"] != details["author"]
+    assert details["approved"] and details["metrics"]["words"] >= 170
+    assert details["evidence"][0]["matched"] and details["archive"]["compared"] == 1
+    assert "features_total" in details["humanizer"]
+    with db:
+        db.execute("UPDATE sources SET body='Изменён контекст. '||body")
+    assert not report(db, 2)["text_verified"]
+
+
+def test_history_is_not_limited_to_first_hundred(db: Connection) -> None:
+    from dzen.quality import duplicates
+
+    seed(db)
+    first, other = [
+        json.loads(verified(db, process(db, SampleWriter(), str(i), demo=True))["draft"])
+        for i in range(2)
+    ]
+    result = duplicates(first, [other] * 100 + [first | {"id": 99}], False)
+    assert result["compared"] == 101 and result["nearest"]["id"] == 99
+    assert result["duplicate"]

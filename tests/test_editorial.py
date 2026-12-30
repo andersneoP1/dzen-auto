@@ -42,3 +42,12 @@ def test_resume_review(db: Connection) -> None:
 def test_malformed(data: str) -> None:
     with pytest.raises(Unavailable):
         structured(Reply(data, "bad", "bad"))
+
+
+def test_composition_rotates_within_category(db: Connection) -> None:
+    from dzen.editorial import choose_format
+
+    seed(db)
+    assert choose_format(db, "CRM") == "Инструкция"
+    prepare(db, SampleWriter(), "x", demo=True)
+    assert choose_format(db, "CRM") == "Вопросы и ответы"

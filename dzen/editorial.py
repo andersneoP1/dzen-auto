@@ -17,6 +17,30 @@ FORMATS = {
 }
 
 
+STYLES = {
+    "Инструкция": "Последовательное руководство. Начни с входных условий, доведи читателя до проверяемого результата.",
+    "Чек-лист": "Короткие самостоятельные пункты. Раздели контроль до, во время и после события.",
+    "Разбор ошибки": "От наблюдаемого симптома к воспроизведению, затем к развилке и повторной проверке. Спокойный диагностический тон.",
+    "Памятка": "Раздели ответственность между участниками процесса и предложи критерии передачи задачи.",
+    "Вопросы и ответы": "Подзаголовки — вопросы владельца. Отвечай через простые действия, возможные исключения и контроль.",
+    "Сравнение подходов": "Сопоставь два способа решения на одинаковых критериях. Предложи эксперимент для выбора.",
+    "Дерево решений": "Начни с вопроса и раздели проверку на ветви по наблюдаемому результату.",
+}
+
+
+def choose_format(db: Connection, category: str) -> str:
+    previous = [
+        r[0]
+        for r in db.execute(
+            """SELECT a.format FROM articles a
+            JOIN topics t ON a.topic_id=t.id WHERE t.category=? ORDER BY a.id DESC LIMIT 3""",
+            (category,),
+        )
+    ]
+    choices = [FORMATS[category], "Вопросы и ответы", "Сравнение подходов", "Дерево решений"]
+    return next(f for f in choices if f not in previous)
+
+
 def encode(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
@@ -133,7 +157,7 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
         db.execute(
             """INSERT INTO articles(topic_id,format,demo,source_ids) VALUES(?,?,?,?)
              ON CONFLICT(topic_id) DO NOTHING""",
-            (tid, FORMATS[topic["category"]], demo, encode(select_sources(db, tid))),
+            (tid, choose_format(db, topic["category"]), demo, encode(select_sources(db, tid))),
         )
     aid = db.execute("SELECT id FROM articles WHERE topic_id=?", (tid,)).fetchone()[0]
     row = article(db, aid)
@@ -148,6 +172,7 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
         "topic": row["topic"],
         "category": row["category"],
         "format": row["format"],
+        "composition": STYLES[row["format"]],
         "sources": refs,
     }
     if row["state"] == "research":
@@ -184,6 +209,8 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
         if row["state"] == "revision":
             task = "revise"
             ctx.update(previous=json.loads(row["draft"]), feedback=json.loads(row["review"]))
+            # Для доработки есть сам черновик. Сохраняем цитаты и текст целиком.
+            ctx.pop("outline")
         response = writer.ask(task, prompt(task, ctx))
         draft = structured(response)
         if not valid_draft(draft) or len(encode(draft)) > 7500:
@@ -197,20 +224,32 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
         row = article(db, aid)
     review = writer.ask(
         "review",
-        prompt("review", {"sources": refs, "article": json.loads(row["draft"])}),
+        prompt(
+            "review",
+            {
+                "topic": row["topic"],
+                "format": row["format"],
+                "sources": refs,
+                "article": json.loads(row["draft"]),
+            },
+        ),
         exclude=row["author"],
     )
     if review.provider == row["author"]:
         raise Blocked("Независимая проверка обязательна")
     obj = structured(review)
-    if type(obj.get("approved")) is not bool or not all(
-        isinstance(obj.get(k), list) and all(isinstance(v, str) for v in obj[k])
-        for k in ("issues", "unsupported")
+    if (
+        len(encode(obj)) > 2200
+        or type(obj.get("approved")) is not bool
+        or not all(
+            isinstance(obj.get(k), list) and all(isinstance(v, str) for v in obj[k])
+            for k in ("issues", "unsupported")
+        )
     ):
         raise InvalidReply("Неполная рецензия")
     with db:
         db.execute(
-            "UPDATE articles SET state='reviewed',reviewer=?,review=? WHERE id=?",
-            (review.provider, encode(obj), aid),
+            "UPDATE articles SET state='reviewed',reviewer=?,review=?,reviewer_model=? WHERE id=?",
+            (review.provider, encode(obj), review.model, aid),
         )
     return aid
