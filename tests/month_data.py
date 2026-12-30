@@ -44,7 +44,7 @@ def copy_fixture(i: int) -> dict:
 
     title = f"{phrase(0)} в CRM при разборе {terms[1]}"
     quote = f"Проверьте {titles[2]} в CRM перед началом учебной смены."
-    return {
+    fixture = {
         "title": title,
         "description": (
             f"{phrase(3)} вместе с дежурным сотрудником. "
@@ -54,7 +54,7 @@ def copy_fixture(i: int) -> dict:
             {
                 "heading": phrase(j),
                 "steps": [
-                    f"{phrase(k)}. Затем выберите {titles[(k + 7) % 25]}."
+                    f"{titles[k].capitalize()} в примере. Затем {verbs[k].lower()} {titles[(k + 7) % 25]}."
                     for k in range(j + 1, j + 5)
                 ],
             }
@@ -63,6 +63,17 @@ def copy_fixture(i: int) -> dict:
         "cta": f"{phrase(1)} и обсудите порядок проверки с коллегой.",
         "evidence": [{"url": f"https://example.org/training/{i}", "quote": quote}],
     }
+
+    # Одни и те же 16 абзацев в трёх разных композициях.
+    sections = fixture["sections"]
+    if i % 3 == 1:
+        for index in (0, 1):
+            sections[index]["steps"].extend(sections[-1]["steps"][index * 2 : index * 2 + 2])
+        sections.pop()
+    elif i % 3 == 2:
+        sections.append({"heading": phrase(12), "steps": sections[0]["steps"][2:]})
+        sections[0]["steps"] = sections[0]["steps"][:2]
+    return fixture
 
 
 def feed(draft: dict) -> bytes:

@@ -87,3 +87,27 @@ def test_production_draft_schema_is_not_sent_to_benchmark(db: Connection, tmp_pa
             {"Authorization": "Bearer fixture"},
             seen[0] | {"response_format": {"type": "json_object"}},
         )
+
+
+def test_groq_structured_author_and_review(db: Connection, tmp_path: Path) -> None:
+    from dzen.providers import REVIEW_FORMAT
+
+    seen = []
+
+    def mock(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content)["response_format"])
+        return httpx.Response(
+            200, json={"model": "mock", "choices": [{"message": {"content": "{}"}}]}
+        )
+
+    cfg = Settings(
+        tmp_path,
+        confirmed=frozenset({"groq", "openrouter"}),
+        keys={"groq": "fixture", "openrouter": "fixture"},
+        authors=("groq",),
+        reviewers=("groq", "openrouter"),
+    )
+    router = Router(db, cfg, httpx.MockTransport(mock))
+    router.ask("revise", "JSON", validate=lambda reply: None)
+    router.ask("review", "JSON", exclude="openrouter")
+    assert seen == [DRAFT_FORMAT, REVIEW_FORMAT]

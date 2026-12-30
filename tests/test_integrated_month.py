@@ -20,6 +20,7 @@ from dzen.automation.worker import step
 from dzen.config import Settings
 from dzen.control.notifications import collect, deliver
 from dzen.db import connect
+from dzen.demo import SAMPLE_REVIEW
 from dzen.editorial import article, encode
 from dzen.providers import BudgetGuard
 from dzen.quality import verified
@@ -92,7 +93,7 @@ class Month:
             if self.aid in (9, 29, 49) and name == "openrouter":
                 text = encode({"approved": True})  # Нет обязательных полей рецензии.
             else:
-                text = encode(dict(approved=True, issues=[], unsupported=[]))
+                text = encode(SAMPLE_REVIEW)
         elif task == "outline":
             text = encode({"plan": [part["heading"] for part in draft["sections"]]})
         else:

@@ -11,7 +11,7 @@ import pytest
 from bs4 import BeautifulSoup
 
 from dzen.config import Settings
-from dzen.demo import SampleWriter, seed
+from dzen.demo import SAMPLE_REVIEW, SampleWriter, seed
 from dzen.editorial import content, encode
 from dzen.pipeline import demo, produce
 from dzen.preview import build
@@ -126,7 +126,7 @@ def test_queue_to_package(
                 obj["evidence"] = [{"url": SAMPLES[0].url, "quote": SAMPLES[0].body}]
             out = {"candidates": [{"content": {"parts": [{"text": encode(obj)}]}}]}
         elif req.url.host == "openrouter.ai":
-            text = encode({"approved": True, "unsupported": [], "issues": []})
+            text = encode(SAMPLE_REVIEW)
             out = {"choices": [{"message": {"content": text}}], "model": "vendor/reviewer:free"}
         elif req.url.host == "api.cloudflare.com":
             if pause_detail and calls.count(req.url.host) == 2:

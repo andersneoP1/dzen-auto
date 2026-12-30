@@ -13,6 +13,7 @@ from ..demo import SampleWriter
 from ..editorial import (
     MAX_DRAFT_LENGTH,
     MAX_SECTION_STEPS,
+    MAX_SECTIONS,
     STYLES,
     article,
     ask_json,
@@ -253,7 +254,7 @@ def revised(draft: dict, field: str, value: str) -> dict:
         if not can_comment(item):
             raise Blocked("Для комментария нет места. Отредактируйте последний абзац")
         item["sections"][-1]["steps"].append(text)
-    elif match := re.fullmatch(r"([1-6])\.([0-6])", field):
+    elif match := re.fullmatch(rf"([1-{MAX_SECTIONS}])\.([0-{MAX_SECTION_STEPS}])", field):
         i, j = map(int, match.groups())
         try:
             section = item["sections"][i - 1]
@@ -416,7 +417,7 @@ def assess_copy(db: Connection, cfg: Settings, row: Row, writer: Writer) -> Revi
         LEFT JOIN editions e ON p.article_id=e.article_id AND e.version=p.version
         AND p.state IN ('reviewed','approved','queued','sending','uncertain','handoff',
                         'studio_draft','scheduled','processing','published','simulated')
-        WHERE a.state='accepted' AND a.demo=? AND a.id!=?""",
+        WHERE a.state='accepted' AND a.demo=? AND a.id!=? ORDER BY a.id DESC""",
             (cfg.demo, aid),
         )
     ]
@@ -428,6 +429,7 @@ def assess_copy(db: Connection, cfg: Settings, row: Row, writer: Writer) -> Revi
         topic=source["topic"],
         lt=cfg.languagetool,
         semantic=cfg.semantic,
+        preflight=True,
     )
     if not details["errors"] and inspection_required(db, cfg, aid):
         details["scenes_verified"] = inspect_images(db, cfg, aid, draft=draft)
@@ -448,10 +450,11 @@ def assess_copy(db: Connection, cfg: Settings, row: Row, writer: Writer) -> Revi
         model=row["writer_model"],
         demo=cfg.demo,
     )
-    details["review"] = obj
-    if not obj["approved"] or obj["issues"] or obj["unsupported"]:
-        details["errors"].append("Нет одобрения независимого редактора")
-    details["approved"] = not details["errors"]
+    checked = evaluate(draft, refs, obj, history, topic=source["topic"], semantic=cfg.semantic)
+    for field in ("scenes_verified", "languagetool"):
+        if field in details:
+            checked[field] = details[field]
+    details = checked
     return Review(reply.provider, reply.model, details)
 
 

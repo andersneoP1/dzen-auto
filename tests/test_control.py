@@ -25,7 +25,7 @@ from dzen.control.bot import dispatcher
 from dzen.control.notifications import collect, deliver, notify
 from dzen.control.setup import Credentials, credentials, save
 from dzen.control.views import MENU
-from dzen.demo import seed
+from dzen.demo import SAMPLE_REVIEW, seed
 from dzen.pipeline import demo
 from dzen.providers import BudgetGuard
 from dzen.queue import Blocked, enqueue, schedule
@@ -428,7 +428,7 @@ def test_worker_owner_studio_and_utm_in_one_flow(
             assert provider == "gemini" and task == "review"
             if calls.count("review") == 2:
                 return httpx.Response(429, headers={"retry-after": "120"})
-            text = encode({"approved": True, "unsupported": [], "issues": []})
+            text = encode(SAMPLE_REVIEW)
             obj = {
                 "candidates": [{"content": {"parts": [{"text": text}]}}],
                 "modelVersion": "review-test",

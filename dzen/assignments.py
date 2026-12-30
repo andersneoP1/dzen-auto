@@ -65,6 +65,25 @@ SERIES = tuple(
 )
 
 
+# Те же пары первоисточников, новый замысел. Тексты 007.2 сюда не попадают.
+CONTROL = tuple(
+    replace(original, slot=f"task-013-{number:02}", **brief)
+    for number, (original, brief) in enumerate(
+        zip(
+            SERIES[:3],
+            json.loads(
+                Path(__file__)
+                .with_name("content")
+                .joinpath("control013.json")
+                .read_text(encoding="utf-8")
+            ),
+            strict=True,
+        ),
+        1,
+    )
+)
+
+
 def matches(raw: bytes, quote: str) -> bool:
     doc = BeautifulSoup(raw, "html.parser")
     for tag in doc.select("p,li"):
@@ -78,7 +97,7 @@ def matches(raw: bytes, quote: str) -> bool:
 
 def pin(db: Connection, cfg: Settings, item: Assignment, client: httpx.Client) -> int:
     """Сетевое чтение только до транзакции. Не переназначаем чужие темы и URL."""
-    if cfg.demo or item not in SERIES:
+    if cfg.demo or item not in (CONTROL if cfg.scope == "013" else SERIES):
         raise Blocked("Для серии нужны рабочие задания")
     row = db.execute("SELECT id,title,category FROM topics WHERE slot=?", (item.slot,)).fetchone()
     if row:
@@ -88,7 +107,7 @@ def pin(db: Connection, cfg: Settings, item: Assignment, client: httpx.Client) -
                 "SELECT url, body FROM sources WHERE topic_id=? ORDER BY id", (row["id"],)
             )
         ]
-        if (row["title"], row["category"], saved[:2]) != (item.title, item.category, item.sources):
+        if (row["title"], row["category"], saved) != (item.title, item.category, item.sources):
             raise Blocked("Проверьте закреплённые источники")
         return row["id"]
     for ref in item.sources:

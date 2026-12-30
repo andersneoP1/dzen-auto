@@ -75,6 +75,7 @@ class InvalidReply(Unavailable):
     """Ошибочный формат генерации допускает только ограниченные повторы."""
 
     wait = False
+    reason = "contract"
 
 
 TASKS = {"outline", "write", "review", "revise", "probe"}
@@ -229,9 +230,12 @@ def allowed(name: str, task: str, body: dict[str, Any]) -> bool:
         )
     fields = {"model", "messages", "max_completion_tokens"}
     if "response_format" in body:
+        formats = [{"type": "json_object"}]
+        if task in ("write", "revise", "review"):
+            formats.append(REVIEW_FORMAT if task == "review" else DRAFT_FORMAT)
         if (
             task == "probe"
-            or body["response_format"] != {"type": "json_object"}
+            or body["response_format"] not in formats
             or body.get("reasoning_effort") != "low"
         ):
             return False
@@ -684,16 +688,21 @@ class Router:
         else:
             headers = {"Authorization": "Bearer " + key}
             body["max_completion_tokens" if name == "groq" else "max_tokens"] = 4096
+            schema = None
+            if editorial_review:
+                schema = REVIEW_FORMAT
+            elif task in ("write", "revise") and validate and not self.guard.benchmark:
+                schema = DRAFT_FORMAT
             if name == "openrouter":
                 body["provider"] = free_route()
-                if editorial_review or (
-                    task in ("write", "revise") and validate and not self.guard.benchmark
-                ):
+                if schema:
                     body["max_tokens"] = STRUCTURED_TOKENS
-                    body["response_format"] = REVIEW_FORMAT if editorial_review else DRAFT_FORMAT
+                    body["response_format"] = schema
                     body["reasoning"] = {"effort": "low"}
             elif name == "groq" and task != "probe" and "json" in prompt.lower():
-                body.update(response_format={"type": "json_object"}, reasoning_effort="low")
+                body.update(
+                    response_format=schema or {"type": "json_object"}, reasoning_effort="low"
+                )
         req, out = self.guard.post(name, task, spec.url, headers, body, self.transport)
         tokens = 0
         reported = out.get("model") or out.get("modelVersion")
@@ -754,9 +763,9 @@ class Router:
         if validate is not None:
             try:
                 validate(reply)
-            except InvalidReply:
+            except InvalidReply as exc:
                 self.guard.finish(
-                    req, "invalid_schema", tokens, reason="contract", reported=reported
+                    req, "invalid_schema", tokens, reason=exc.reason, reported=reported
                 )
                 raise
             except Blocked:

@@ -324,7 +324,7 @@ def test_each_edit_field_from_rendered_buttons_and_full_last_section(
             await press(chat, "card:1")
         assert ed.get(db, 1)["revision"] == 1
         rev = 1
-        for number in range(len(draft["sections"][-1]["steps"]), 6):
+        for number in range(len(draft["sections"][-1]["steps"]), ed.MAX_SECTION_STEPS):
             await press(chat, f"ask:edit:1:{rev}:comment")
             await chat.send(f"Учебная авторская проверка шага {number + 1}.")
             rev += 1

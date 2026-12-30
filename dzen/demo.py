@@ -8,6 +8,14 @@ from .providers import Reply
 from .research import ingest
 from .samples import SAMPLES
 
+SAMPLE_REVIEW = {
+    "approved": True,
+    "issues": [],
+    "unsupported": [],
+    "owner": {"decision": "Учебное решение", "stakes": "Учебный риск", "limit": "Демонстрация"},
+    "judgments": [],
+}
+
 
 def seed(db: Connection) -> None:
     for source in SAMPLES:
@@ -21,7 +29,7 @@ class SampleWriter:
         ctx = json.loads(prompt.split("\nДАННЫЕ\n", 1)[1])
         if task == "review":
             return Reply(
-                encode({"approved": True, "issues": [], "unsupported": []}),
+                encode(SAMPLE_REVIEW),
                 "sample-review",
                 "offline-review",
             )

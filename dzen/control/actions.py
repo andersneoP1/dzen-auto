@@ -8,7 +8,7 @@ from ..automation import releases as rel
 from ..automation.adapters import editor_text
 from ..automation.settings import control, effective, setting
 from ..config import SERVICES, Settings
-from ..editorial import article
+from ..editorial import MAX_SECTION_STEPS, MAX_SECTIONS, article
 from ..queue import Blocked, retry
 from . import views as ui
 from .views import STATUS, Rows, Screen, date, excerpt
@@ -89,7 +89,9 @@ def prompt(db: Connection, action: str) -> Screen:
                 label += "\n\n" + text[field]
             else:
                 i, j = map(int, field.split("."))
-                if not 1 <= i <= 6 or not 0 <= j <= 6:
+                if not 1 <= i <= min(MAX_SECTIONS, len(text["sections"])) or not 0 <= j <= min(
+                    MAX_SECTION_STEPS, len(text["sections"][i - 1]["steps"])
+                ):
                     raise Blocked("Нет такого блока")
                 section = text["sections"][i - 1]
                 label += "\n\n" + (section["heading"] if not j else section["steps"][j - 1])

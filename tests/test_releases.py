@@ -13,7 +13,7 @@ from dzen.automation import releases as rel
 from dzen.automation.adapters import TestPublisher
 from dzen.config import Settings
 from dzen.db import connect, versions
-from dzen.demo import SampleWriter
+from dzen.demo import SAMPLE_REVIEW, SampleWriter
 from dzen.editorial import article
 from dzen.pipeline import demo
 from dzen.providers import Reply
@@ -346,7 +346,7 @@ def test_rewrite_requires_independent_resume(db: Connection, tmp_path: Path) -> 
             assert task == "review" and exclude == "gemini" and not db.in_transaction
             return Reply(
                 json.dumps(
-                    {"approved": not self.remarks, "issues": [], "unsupported": self.remarks},
+                    SAMPLE_REVIEW | {"approved": not self.remarks, "unsupported": self.remarks},
                     ensure_ascii=False,
                 ),
                 "groq",

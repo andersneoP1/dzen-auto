@@ -62,9 +62,9 @@ def test_composition_rotates_within_category(db: Connection) -> None:
     from dzen.editorial import choose_format
 
     seed(db)
-    assert choose_format(db, "CRM") == "Инструкция"
-    prepare(db, SampleWriter(), "x", demo=True)
-    assert choose_format(db, "CRM") == "Вопросы и ответы"
+    assert choose_format(db, "CRM") == "Расследование"
+    prepare(db, SampleWriter(), "x", notes_only=True)
+    assert choose_format(db, "CRM") == "Две версии события"
 
 
 def test_outline_rejects_repeated_format_instructions(db: Connection) -> None:
