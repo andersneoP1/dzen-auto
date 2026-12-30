@@ -150,10 +150,10 @@ footer{border-top:1px solid var(--ink);padding:22px 0 46px;display:flex;justify-
 {% else %}<p class="note">Реальных ответов облачных участников пока нет. Черновики и локальная Qwen в сравнение не входят.</p>{% endif %}
 <p>{% if benchmark.order %}Предпочтительный автор — {{ benchmark.order[0] }}, редактор — {{ benchmark.order[1] }}. В первую очередь учитываются число разобранных текстов и точность контрольных решений. У каждой статьи указаны фактические модели с учётом доступности на момент работы.{% else %}Данных для выбора автора и независимого редактора недостаточно.{% endif %}</p>
 <h3 id="usage">Запросы этого этапа</h3>
-<div class="scroll"><table><thead><tr><th>Провайдер</th><th>Маршрут</th><th>Доступ</th><th>Попытки</th><th>Ответы без ошибки</th><th>Токены</th></tr></thead><tbody>
-{% for r in providers %}<tr><td>{{ r.name }}</td><td>{{ r.route }}</td><td>{{ "разрешён" if r.enabled else "выключен" }}</td><td>{{ r.attempts }}</td><td>{{ r.ok }}</td><td>{{ r.tokens or "—" }}</td></tr>{% endfor %}
+<div class="scroll"><table><thead><tr><th>Провайдер</th><th>Маршрут</th><th>Доступ</th><th>Попытки</th><th>Каталог</th><th>Генерация кадров</th><th>Проверка кадров</th><th>Тестовые вызовы</th><th>Ответы без ошибки</th><th>Токены</th></tr></thead><tbody>
+{% for r in providers %}<tr><td>{{ r.name }}</td><td>{{ r.route }}</td><td>{{ "разрешён" if r.enabled else "выключен" }}</td><td>{{ r.attempts }}</td><td>{{ r.catalogue }}</td><td>{{ r.generations }}</td><td>{{ r.inspections }}</td><td>{{ r.mock }}</td><td>{{ r.ok }}</td><td>{{ r.tokens or "—" }}</td></tr>{% endfor %}
 </tbody></table></div>
-<small>По журналу Budget Guard, включая проверку каталога. Попытка записывается до запроса. Успешный ответ API может не пройти проверку текста. Показаны только известные токены. Остатки квот аккаунтов и биллинг здесь не отображаются.</small>
+<small>В попытки входят запросы каталога. Подстановки тестового транспорта показаны отдельно. Попытка записывается до запроса. Успешный ответ API может не пройти проверку текста. Показаны только известные токены. Остатки квот аккаунтов и биллинг здесь не отображаются.</small>
 </section>
 </main><footer><span>Только для локального ревью. Публикации нет.</span><a href="#top">Наверх ↑</a></footer>
 {% if articles[1].approved %}<script>{{ calculator|safe }}</script>{% endif %}

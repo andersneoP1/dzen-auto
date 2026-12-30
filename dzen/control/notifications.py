@@ -90,6 +90,13 @@ def detail_screen(
     if group == "models":
         for row in data["requests"]:
             source = f" · {row['scope']}" if row["scope"] else ""
+            if row["mock"]:
+                source += " · тест"
+            if row["reported_model"]:
+                source += " → " + row["reported_model"]
+            if row["reason"]:
+                source += " · " + row["reason"]
+            source += " · " + row["purpose"]
             lines.append(
                 f"\n{row['provider']} · {row['model']}{source}\n"
                 f"{row['task']} · {row['outcome']} · запросов {row['calls']} · токенов по ответам {row['tokens']}"

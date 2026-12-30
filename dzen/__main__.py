@@ -142,10 +142,10 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     elif cmd == "plan":
         print(json.dumps(plan(db), ensure_ascii=False, indent=2))
     elif cmd == "usage":
-        for row in db.execute(
-            "SELECT provider,model,outcome,count(*) AS calls,sum(tokens) AS tokens FROM usage GROUP BY provider,model,outcome"
-        ):
-            print(json.dumps(dict(row)))
+        from .providers import usage_summary
+
+        for row in usage_summary(db):
+            print(json.dumps(row))
     elif cmd == "qwen":
         print(
             Router(db, cfg)

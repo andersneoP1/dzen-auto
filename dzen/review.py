@@ -17,7 +17,7 @@ from .benchmark import ranking, trials
 from .config import Settings
 from .editorial import encode, sources, valid_draft
 from .privacy import PRIVATE
-from .providers import CATALOG, TEXT_PROVIDERS, BudgetGuard
+from .providers import CATALOG, TEXT_PROVIDERS, BudgetGuard, usage_summary
 from .quality import evaluate, evidence_errors, example_basis, verified
 from .queue import Blocked
 from .visuals import files
@@ -205,23 +205,20 @@ def snapshot(
     ]
     summary, _ = ranking(records)
     _, order = ranking([r for r in records if guard.enabled(r["provider"])])
-    usage = [
-        dict(row)
-        for row in db.execute(
-            """SELECT provider,task,outcome,count(*) AS calls,sum(tokens) AS tokens
-           FROM usage WHERE scope=? GROUP BY provider,task,outcome ORDER BY provider,task,outcome""",
-            (SCOPE,),
-        )
-    ]
+    usage = usage_summary(db, scope=SCOPE)
     providers = []
     for name, spec in CATALOG.items():
-        calls = [r for r in usage if r["provider"] == name]
+        calls = [r for r in usage if r["provider"] == name and not r["mock"]]
         providers.append(
             dict(
                 name=name,
                 route=spec.model,
                 enabled=guard.enabled(name) and (name != "cloudflare" or cfg.cf_rights),
                 attempts=sum(r["calls"] for r in calls),
+                catalogue=sum(r["calls"] for r in calls if r["task"] == "discover"),
+                inspections=sum(r["calls"] for r in calls if r["task"] == "inspect"),
+                generations=sum(r["calls"] for r in calls if r["task"] in ("cover", "detail")),
+                mock=sum(r["calls"] for r in usage if r["provider"] == name and r["mock"]),
                 ok=sum(r["calls"] for r in calls if r["outcome"] == "ok"),
                 tokens=sum(r["tokens"] for r in calls) or None,
             )

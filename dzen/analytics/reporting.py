@@ -9,6 +9,7 @@ from typing import Any
 from ..automation.releases import local
 from ..automation.settings import quota
 from ..config import Settings
+from ..providers import usage_summary
 from .traffic import METRICS
 
 
@@ -172,17 +173,7 @@ def report(
 ) -> dict[str, Any]:
     start, end = window(period, now, previous)
     items = activity(db, cfg, start, end)
-    scoped = any(r[1] == "scope" for r in db.execute("PRAGMA table_info(usage)"))
-    scope = "scope" if scoped else "''"
-    usage = [
-        dict(r)
-        for r in db.execute(
-            f"""SELECT provider,model,task,outcome,{scope} AS scope,
-        count(*) calls,sum(tokens) tokens FROM usage WHERE started>=? AND started<?
-        GROUP BY provider,model,task,outcome,scope ORDER BY provider,task,model,outcome""",
-            (start, end),
-        )
-    ]
+    usage = usage_summary(db, start=start, end=end)
     return dict(
         period=period,
         start=local(start).isoformat(),
@@ -225,7 +216,8 @@ def digest(db: Connection, cfg: Settings, period: str, now: int, previous: bool 
         "Подтверждено в Дзене " + fmt("published"),
         f"Клики {fmt('clicks')} · визиты {fmt('visits')}",
         f"Целевые визиты {fmt('conversions')} · заявки {fmt('leads')}",
-        f"Запросы к моделям {sum(r['calls'] for r in data['requests'])}",
+        f"Обращения к провайдерам {sum(r['calls'] for r in data['requests'] if not r['mock'])}",
+        f"Тестовый транспорт {sum(r['calls'] for r in data['requests'] if r['mock'])}",
         f"Возвраты редакции {sum(data['quality'][k]['returned'] for k in ('checks', 'edition_reviews'))}",
         f"Отказы автора {sum(data['quality']['author_rejections'].values())}",
     ]
