@@ -81,7 +81,10 @@ def test_inspection_is_local_only(db: Connection, tmp_path: Path) -> None:
         return httpx.Response(200, json={"message": {"content": "{}"}})
 
     router = Router(db, Settings(tmp_path), httpx.MockTransport(respond))
-    assert router.inspect("Сверьте иллюстрацию", b"fixture").provider == "ollama"
+    with pytest.raises(Blocked):
+        router.inspect("Сверьте иллюстрацию", b"fixture")
+    image = (SAMPLE_DIR / "crm-cover.webp").read_bytes()
+    assert router.inspect("Сверьте иллюстрацию", image).provider == "ollama"
     assert db.execute("SELECT task FROM usage").fetchone()[0] == "inspect"
     with pytest.raises(Blocked):
         router.ask("inspect", "Неизвестный маршрут")

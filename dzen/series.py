@@ -25,6 +25,7 @@ from .providers import CATALOG, TEXT_PROVIDERS, BudgetGuard, InvalidReply, Route
 from .quality import process
 from .queue import MOSCOW, Blocked, Deferred
 from .review import FOLDER, SCOPE, build
+from .runtime.instance import Instance
 from .visuals import files, illustrate, inspect_images
 
 
@@ -128,7 +129,7 @@ def run_once(db: Connection, cfg: Settings) -> tuple[Path, int | None]:
         try:
             aid = process(db, writer, item.slot, lt=cfg.languagetool, semantic=cfg.semantic)
             illustrate(db, cfg, aid)
-            if not inspect_images(db, cfg, aid):
+            if len(files(db, cfg, aid)) == 2 and not inspect_images(db, cfg, aid):
                 reasons.append(
                     f"Материал {item.slot[-2:]} — проверьте соответствие кадра теме и дефекты."
                 )
@@ -161,7 +162,7 @@ def main() -> int:
     try:
         cfg = load()
         folder = cfg.home / FOLDER
-        with worker(folder), closing(connect(cfg.home)) as db:
+        with Instance(cfg.home), worker(folder), closing(connect(cfg.home)) as db:
             if not args.report_only:
                 backup(db, cfg.home)
             opened = False

@@ -8,7 +8,7 @@ from .publishing import export
 from .quality import process
 from .queue import AwaitingImages, Blocked
 from .research import scan, take
-from .visuals import files, illustrate
+from .visuals import files, illustrate, inspect_images, inspection_required
 
 
 def demo(db: Connection, cfg: Settings) -> Path:
@@ -31,6 +31,8 @@ def demo(db: Connection, cfg: Settings) -> Path:
 def produce(db: Connection, cfg: Settings, slot: str) -> None:
     if cfg.demo:
         raise Blocked("Используйте demo")
+    if slot.startswith("task-007.2-") or cfg.scope:
+        raise Blocked("Серия обрабатывается отдельно от рабочей очереди")
     known = db.execute(
         """SELECT t.id,a.state FROM topics t LEFT JOIN articles a ON a.topic_id=t.id
         WHERE t.slot=?""",
@@ -52,4 +54,6 @@ def produce(db: Connection, cfg: Settings, slot: str) -> None:
     illustrate(db, cfg, aid)
     if len(files(db, cfg, aid)) != 2:
         raise AwaitingImages("Ожидание обеих иллюстраций", delay=3600)
+    if inspection_required(db, cfg, aid) and not inspect_images(db, cfg, aid):
+        raise Blocked("Проверьте соответствие иллюстраций теме")
     export(db, cfg, aid)

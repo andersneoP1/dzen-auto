@@ -70,7 +70,7 @@ def validate_time(db: Connection, cfg: Settings, aid: int, moment: int, now: int
 
 
 def check_approval(db: Connection, cfg: Settings, row: Row) -> None:
-    verify_review(db, row)
+    verify_review(db, cfg, row)
     if not row["author_note"] or package(db, cfg, row).fingerprint != row["approved_hash"]:
         raise Blocked("Нужно согласование именно этой версии")
 
@@ -181,6 +181,8 @@ def reconcile(
     """Только локальные эффекты. Никогда не повторяем внешнюю отправку."""
     row = get(db, aid)
     expect(row, expected, {"sending", "uncertain"})
+    if control(db)["mode"] == "emergency":
+        raise Blocked("Сначала снимите аварийную блокировку")
     check_approval(db, cfg, row)
     now = seconds(at)
     current = package(db, cfg, row)

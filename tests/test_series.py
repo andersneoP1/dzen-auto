@@ -231,6 +231,9 @@ def test_new_assignment_keeps_history_and_slot(db: Connection, pinned: Settings)
     assert row["state"] == "noted" and not row["draft"] and not row["reviewer"]
     assert row["topic_id"] == old["topic_id"] and row["source_ids"] == old["source_ids"]
     assert edition_revision(db, row) == 0 and row["revisions"] == 3
+    from dzen.automation.editions import remaining_rewrites
+
+    assert remaining_rewrites(db, 2) == 2
     assert json.loads(db.execute("SELECT snapshot FROM rejected_editions").fetchone()[0]) == dict(
         old
     )

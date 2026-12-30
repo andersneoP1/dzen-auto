@@ -408,6 +408,16 @@ def verified(db: Connection, aid: int) -> Row:
         or row["author"] == row["reviewer"]
     ):
         raise Blocked("Нет действующего допуска")
+    saved = db.execute(
+        "SELECT report FROM checks WHERE article_id=? AND revision=?", (aid, row["revisions"])
+    ).fetchone()
+    if saved:
+        details = json.loads(saved[0])
+        if isinstance(details, dict) and any(
+            key in details and details[key] != row[key]
+            for key in ("author", "model", "reviewer", "reviewer_model")
+        ):
+            raise Blocked("Маршрут или модель не совпадают с сохранённой проверкой")
     refs = sources(db, row["topic_id"])
     if (row["sources_hash"] and sources_hash(refs) != row["sources_hash"]) or evidence_errors(
         json.loads(row["draft"]), refs

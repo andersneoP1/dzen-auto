@@ -128,11 +128,17 @@ def step(db: Connection, base: Settings, *, at: int | None = None) -> str:
     )
     # Отдельный проход восстанавливает передачу, даже если процесс завершился сразу после export.
     for row in db.execute(
-        """SELECT a.id FROM articles a LEFT JOIN publications p ON a.id=p.article_id
+        """SELECT a.id FROM articles a JOIN topics t ON t.id=a.topic_id
+        LEFT JOIN publications p ON a.id=p.article_id
         WHERE a.state='accepted' AND a.demo=? AND p.article_id IS NULL
-          AND (SELECT count(*) FROM assets WHERE article_id=a.id)=2 ORDER BY a.id DESC LIMIT 20""",
+          AND t.slot NOT LIKE 'task-007.2-%'
+          AND EXISTS (SELECT 1 FROM jobs j WHERE j.kind='produce' AND j.state='done'
+                      AND json_extract(j.payload,'$.slot')=t.slot)
+          AND (SELECT count(*) FROM assets WHERE article_id=a.id)=2 ORDER BY a.id""",
         (cfg.demo,),
     ).fetchall():
+        if control(db)["mode"] != "running":
+            break
         try:
             ed.prepare(db, cfg, row[0], at=ed.seconds(at))
         except Blocked as exc:

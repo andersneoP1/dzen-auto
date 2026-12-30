@@ -39,10 +39,13 @@ class Settings:
     authors: tuple[str, ...] = AUTHORS
     reviewers: tuple[str, ...] = REVIEWERS
     ollama: bool = True
+    inspect_visuals: bool = False
     publication_daily: int = 2
     publication_interval: int = MIN_INTERVAL
 
     def __post_init__(self) -> None:
+        if self.inspect_visuals and not self.ollama:
+            raise ValueError("DA_INSPECT_VISUALS требует DA_OLLAMA")
         if self.publication_daily not in (1, 2, 3) or not 60 <= self.publication_interval <= 86400:
             raise ValueError("DA_PUBLICATION_DAILY или DA_PUBLICATION_MIN_INTERVAL_MINUTES")
         if not all(routes and valid_routes(routes) for routes in (self.authors, self.reviewers)):
@@ -124,6 +127,7 @@ def load(demo: bool = False) -> Settings:
         authors=items("DA_AUTHOR_ROUTES") if "DA_AUTHOR_ROUTES" in env else AUTHORS,
         reviewers=items("DA_REVIEW_ROUTES") if "DA_REVIEW_ROUTES" in env else REVIEWERS,
         ollama=value("DA_OLLAMA", "1") == "1",
+        inspect_visuals=value("DA_INSPECT_VISUALS") == "1",
         publication_daily=int(value("DA_PUBLICATION_DAILY", "2")),
         publication_interval=int(value("DA_PUBLICATION_MIN_INTERVAL_MINUTES", "180")) * 60,
     )

@@ -256,7 +256,8 @@ def main() -> int:
             uri = (cfg.home / "editor.sqlite3").as_uri() + "?mode=ro"
             with closing(sqlite3.connect(uri, uri=True)) as db:
                 return run(args, cfg, db)
-        lock = Instance(cfg.home) if args.command in ("serve", "work") else nullcontext()
+        exclusive = {"serve", "work", "quality", "draft", "visual", "benchmark", "demo"}
+        lock = Instance(cfg.home) if args.command in exclusive else nullcontext()
         with lock, closing(connect(cfg.home)) as db:
             logging.getLogger("httpx").setLevel(logging.WARNING)
             logging.basicConfig(

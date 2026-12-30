@@ -218,7 +218,7 @@ def catalog(db: Connection, cfg: Settings, name: str, index: int) -> Screen:
 
 def card(db: Connection, cfg: Settings, aid: int, back: str = "articles") -> Screen:
     a = db.execute(
-        """SELECT a.*,t.title topic,t.category FROM articles a JOIN topics t ON t.id=a.topic_id
+        """SELECT a.*,t.title topic,t.category,t.slot FROM articles a JOIN topics t ON t.id=a.topic_id
                     WHERE a.id=? AND a.demo=?""",
         (aid, cfg.demo),
     ).fetchone()
@@ -238,6 +238,10 @@ def card(db: Connection, cfg: Settings, aid: int, back: str = "articles") -> Scr
     if text:
         actions.append([("Читать", f"read:{aid}:0"), ("Изображения", f"media:{aid}:0")])
     if not row:
+        if (a["slot"] or "").startswith("task-007.2-"):
+            lines.append("Серия 007.2. Подготовка выпуска добавит копию в рабочую очередь.")
+        if status == "reviewed":
+            lines[2] = "Рецензия получена. Ожидается локальная проверка."
         if status == "accepted" and images == 2:
             actions.append([("Подготовить выпуск", f"prepare:{aid}")])
         else:

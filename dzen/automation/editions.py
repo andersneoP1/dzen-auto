@@ -15,6 +15,7 @@ from ..providers import TEXT_PROVIDERS, Reply, Router, Writer, independent, name
 from ..publishing import PreparedArticle, assemble, compose
 from ..quality import MAX_REVISIONS, edition_revision, evaluate, sources_hash
 from ..queue import Blocked
+from ..visuals import inspect_images, inspection_required, scenes_verified
 
 EDITABLE = {"draft", "changes", "reviewed", "rejected", "approved", "queued"}
 REVIEWABLE = {"draft", "changes", "reviewed", "rejected"}
@@ -102,9 +103,11 @@ def clean_review(obj: dict) -> bool:
     return obj.get("approved") is True and obj.get("issues") == [] and obj.get("unsupported") == []
 
 
-def verify_review(db: Connection, row: Row) -> None:
+def verify_review(db: Connection, cfg: Settings, row: Row) -> None:
     """Повторно проверяем последнее решение и фактическую пару перед допуском и передачей."""
     aid = row["article_id"]
+    if not scenes_verified(db, cfg, aid, json.loads(row["draft"])):
+        raise Blocked("Нужна проверка обеих иллюстраций для этой версии")
     last = db.execute(
         """SELECT provider,model,report FROM edition_reviews
                      WHERE article_id=? AND version=? ORDER BY id DESC LIMIT 1""",
@@ -164,13 +167,17 @@ def prepare(db: Connection, cfg: Settings, aid: int, *, at: int | None = None) -
     origin = identity(base, source, refs)
     now = seconds(at)
     review = json.loads(source["review"] or "{}")
-    checked = independent(
-        source["author"],
-        source["model"],
-        source["reviewer"],
-        source["reviewer_model"],
-        cfg.demo,
-    ) and clean_review(review)
+    checked = (
+        independent(
+            source["author"],
+            source["model"],
+            source["reviewer"],
+            source["reviewer_model"],
+            cfg.demo,
+        )
+        and clean_review(review)
+        and scenes_verified(db, cfg, aid, json.loads(source["draft"]))
+    )
     with db:
         inserted = db.execute(
             """INSERT INTO publications(article_id,pub_key,demo,base_hash,state,updated)
@@ -403,6 +410,10 @@ def assess_copy(db: Connection, cfg: Settings, row: Row, writer: Writer) -> Revi
         lt=cfg.languagetool,
         semantic=cfg.semantic,
     )
+    if not details["errors"] and inspection_required(db, cfg, aid):
+        details["scenes_verified"] = inspect_images(db, cfg, aid, draft=draft)
+        if not details["scenes_verified"]:
+            details["errors"].append("Иллюстрации требуют проверки после изменения текста")
     if details["errors"]:
         return Review("local", "rules", details)
     reply, obj = ask_json(
@@ -467,7 +478,7 @@ def decide(
     expect(row, expected, {"reviewed"} if approve else EDITABLE | {"review"})
     note = clean_input(reason, 500, 12 if approve else 3)
     if approve:
-        verify_review(db, row)
+        verify_review(db, cfg, row)
     current = package(db, cfg, row) if approve else None
     with db:
         return transition(
