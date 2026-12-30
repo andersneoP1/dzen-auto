@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src blob:; base-uri 'none'; form-action 'none'">
+<title>Локальный редактор · Dzen Auto</title>
+<style>
+  body{max-width:48rem;margin:auto;padding:2rem;font:1rem/1.5 system-ui;color:#172e2b}
+  label{display:block;margin:.5rem 0}textarea{width:100%;min-height:4rem}
+  button,select,input,textarea{font:inherit;padding:.25rem}
+  img{max-width:100%;max-height:24rem}blockquote{border-left:3px solid #0b7268;padding-left:1rem}
+  article{overflow-wrap:anywhere}figcaption{color:#4b6a65}header{color:#14635a}
+</style>
+<header>Локальный редактор · без подключения к Студии</header>
+<section id="start">
+  <button type="button" id="create">Создать черновик</button>
+  <label>Открыть черновик <input id="open" type="file" multiple accept=".json,.webp"></label>
+</section>
+<section id="edit" hidden>
+  <label>Заголовок <input id="title" maxlength="140"></label>
+  <label>Анонс <textarea id="intro"></textarea></label>
+  <label>Время макета по Москве <input id="when" type="datetime-local" step="1"></label>
+  <label><input id="separate" type="checkbox"> Выдержки отдельно</label>
+  <fieldset>
+    <legend>Вставка</legend>
+    <label>Формат
+      <select id="kind">
+        <option value="heading">Подзаголовок</option><option value="paragraph">Абзац</option>
+        <option value="list_item">Пункт списка</option><option value="quote">Цитата</option>
+        <option value="image">Иллюстрация</option><option value="cta">Ссылка на услугу</option>
+      </select>
+    </label>
+    <label>Текст или подпись <textarea id="text"></textarea></label>
+    <label id="link" hidden>Адрес ссылки <input id="url" type="url"></label>
+    <div id="media" hidden>
+      <label>Место изображения
+        <select id="role"><option value="cover">Обложка</option><option value="detail">В тексте</option></select>
+      </label>
+      <label>Файл WebP <input type="file" id="file" accept=".webp"></label>
+    </div>
+    <button type="button" id="insert">Добавить блок</button>
+  </fieldset>
+  <button type="button" id="save">Сохранить локально</button>
+</section>
+<output aria-live="polite"></output>
+<time></time>
+<article></article>
+<details hidden><summary>Источники и выдержки</summary></details>
+<script src="editor.js"></script>
+</html>

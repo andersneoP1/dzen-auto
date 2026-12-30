@@ -63,7 +63,7 @@ class PreparedArticle:
 @dataclass(frozen=True)
 class Receipt:
     external_id: str
-    state: Literal["draft", "scheduled", "published"]
+    state: Literal["draft", "scheduled", "published", "dry_run", "local_draft"]
 
 
 class Publisher(Protocol):
