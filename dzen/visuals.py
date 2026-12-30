@@ -12,6 +12,7 @@ from sqlite3 import Connection, Row
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from .assignments import SERIES
 from .config import Settings
 from .providers import CATALOG, BudgetGuard, InvalidReply
 from .quality import verified
@@ -57,6 +58,19 @@ class Brief:
 
 def concepts(row: Row) -> list[Brief]:
     draft = json.loads(row["draft"])
+    for item in SERIES:
+        if not row["demo"] and row["topic"] == item.title:
+            return [
+                Brief(
+                    role,
+                    f"Реалистичная редакционная фотография для журнала о малом бизнесе. {scene} "
+                    "Естественный рассеянный свет, точные пропорции, живая фактура, "
+                    "сдержанная цветокоррекция. Горизонтальная композиция с запасом по краям. "
+                    "Без читаемых надписей, логотипов, графики, роботов и неоновых эффектов.",
+                    alt,
+                )
+                for role, (alt, scene) in zip(ROLES, (item.cover, item.detail), strict=True)
+            ]
     _, cover, detail = OBJECTS[row["category"]]
     result = []
     for role, subject, context in zip(
