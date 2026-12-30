@@ -84,12 +84,18 @@ NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 COUNT = re.compile(r"\b(\d+)\s+(?:шаг(?:а|ов)?|раздел(?:а|ов)?|пункт(?:а|ов)?)\b", re.I)
 _VALUE = r"(?:0|[1-9][0-9]{0,5})(?:[.,][0-9]{1,3})?"
 _TIME = r"секунд(?:а|ы|у)?|минут(?:а|ы|у)?|час(?:а|ов)?"
-_ITEM = r"запис(?:ь|и|ей)|заяв(?:ка|ки|ок|ку)|перенос(?:а|ов)?|диалог(?:а|ов)?|звон(?:ок|ка|ков)|обращени(?:е|я|й)|заказ(?:а|ов)?|провер(?:ка|ки|ок|ку)|повтор(?:а|ов)?"
+_ITEM = (
+    r"(?:первичн(?:ая|ые|ых)\s+)?запис(?:ь|и|ей)|заяв(?:ка|ки|ок|ку)|"
+    r"перенос(?:а|ов)?(?:\s+записей)?|диалог(?:а|ов)?|звон(?:ок|ка|ков)|"
+    r"обращени(?:е|я|й)|заказ(?:а|ов)?|провер(?:ка|ки|ок|ку)|повтор(?:а|ов)?|возврат(?:а|ов)?"
+)
 _EXAMPLE = re.compile(
     rf"(?:условный расч[её]т[.:]|допустим,|для примера возьм[её]м|в условном примере)\s+"
     rf"(?P<a>{_VALUE})\s+(?P<left>{_ITEM}|{_TIME})\s+"
     rf"(?P<op>×|х|x|\*|по|\+|−|-)\s+(?P<b>{_VALUE})\s+(?P<right>{_TIME})"
-    rf"\s+(?:=|— это|—)\s+(?P<c>{_VALUE})\s+(?P<unit>{_TIME})[.]?",
+    rf"(?:\s+(?:и|\+)\s+(?P<extra>[1-9][0-9]{{0,5}})\s+(?:{_ITEM})"
+    rf"\s+(?:по|×|х|x|\*)\s+(?P<duration>{_VALUE})\s+(?P<extra_unit>{_TIME}))?"
+    rf"\s+(?:=|— это|—)\s+(?P<c>{_VALUE})\s+(?P<unit>{_TIME})(?:\s+активной работы)?[.]?",
     re.I,
 )
 
@@ -110,7 +116,7 @@ def example_basis(part: str) -> str | None:
     if not a or not b:
         return None
     if m["op"] in ("+", "-", "−"):
-        if not re.fullmatch(_TIME, m["left"]):
+        if m["extra"] or not re.fullmatch(_TIME, m["left"]):
             return None
         first = seconds(m["a"], m["left"])
         expected = first + b if m["op"] == "+" else first - b
@@ -118,6 +124,11 @@ def example_basis(part: str) -> str | None:
         if not re.fullmatch(_ITEM, m["left"]) or not m["a"].isdecimal():
             return None
         expected = a * b
+        if m["extra"]:
+            duration = seconds(m["duration"], m["extra_unit"])
+            if not duration:
+                return None
+            expected += Decimal(m["extra"]) * duration
     return "условный расчёт, арифметика и единицы проверены" if result == expected else None
 
 
