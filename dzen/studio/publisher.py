@@ -33,8 +33,12 @@ def permitted(mode: Mode, *, local_editor: bool) -> None:
         raise Blocked("Неверное сочетание режима и редактора")
 
 
+def relative_draft(key: str, fingerprint: str) -> Path:
+    return Path("studio-drafts") / key / fingerprint
+
+
 def draft_folder(root: Path, article: PreparedArticle) -> Path:
-    return root / "studio-drafts" / article.key / article.fingerprint
+    return root / relative_draft(article.key, article.fingerprint)
 
 
 @dataclass(frozen=True)

@@ -231,6 +231,11 @@ def test_telegram_to_chromium_then_separate_manual_handoff(db: Connection, tmp_p
     assert step(db, cfg, at=NOW) == "done"
     assert studio.checks(db, 1, 3)[0]["state"] == "done"
     assert len(list(tmp_path.rglob("draft.json"))) == 1
+    shown = execute(arguments().parse_args(["--demo", "show", "1"]), db, cfg)
+    relative = shown["local_checks"][0]["preview"]
+    assert relative.startswith("studio-drafts/") and (tmp_path / relative).is_file()
+    asyncio.run(press(chat, "rehearsal:1:3"))
+    assert relative in chat.panel.text and str(cfg.home) not in chat.panel.text
     assert ed.get(db, 1) == queued
     assert step(db, cfg, at=NOW + 7199) == "idle"
     assert step(db, cfg, at=NOW + 7200) == "handoff"

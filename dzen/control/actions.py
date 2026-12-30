@@ -189,6 +189,11 @@ def job(db: Connection, job_id: int, index: int) -> Screen:
     if row["kind"] == studio.JOB:
         payload = json.loads(row["payload"])
         label = f"Макет на компьютере · {payload['mode']} · без отправки в Дзен\n"
+        if row["state"] == "failed":
+            label += (
+                "Сверьте версию статьи и файлы макета. "
+                "Проверьте установку Chromium через studio_check.bat.\n"
+            )
         actions.append([("К статье", f"card:{payload['id']}")])
     scheduled = row["due"] if row["kind"] == studio.JOB else row["scheduled"]
     return Screen(

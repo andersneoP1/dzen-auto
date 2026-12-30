@@ -105,7 +105,10 @@ def execute(args: argparse.Namespace, db: Connection, cfg: Settings) -> object:
         row = ed.get(db, aid)
         return {
             **output(row),
-            "local_checks": [output(check) for check in studio.checks(db, aid, row["revision"])],
+            "local_checks": [
+                {**output(check), "preview": studio.saved_preview(cfg, row, check)}
+                for check in studio.checks(db, aid, row["revision"])
+            ],
         }
     if cmd == "history":
         return {

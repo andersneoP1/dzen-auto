@@ -8,7 +8,7 @@ from ..publishing import Receipt
 from ..queue import Blocked, enqueue, work
 from ..studio import DzenPublisher, Mode
 from ..studio.document import schedule_text
-from ..studio.publisher import draft_folder, permitted
+from ..studio.publisher import draft_folder, permitted, relative_draft
 from . import editions as ed
 from . import releases as rel
 from .settings import control
@@ -30,11 +30,28 @@ def current(db: Connection, cfg: Settings, aid: int, revision: int) -> Row:
 
 def checks(db: Connection, aid: int, revision: int) -> list[Row]:
     return db.execute(
-        """SELECT id, state, due, error, json_extract(payload,'$.mode') mode
+        """SELECT id, state, due, error, json_extract(payload,'$.mode') mode,
+                  json_extract(payload,'$.fingerprint') fingerprint
            FROM jobs WHERE kind=? AND json_extract(payload,'$.id')=?
            AND json_extract(payload,'$.revision')=? ORDER BY id DESC""",
         (JOB, aid, revision),
     ).fetchall()
+
+
+def saved_preview(cfg: Settings, row: Row, job: Row) -> str | None:
+    """В личный пульт выводим только относительный путь к проверенной редакции."""
+    if (
+        job["mode"] != Mode.DRAFT
+        or job["state"] != "done"
+        or job["fingerprint"] != row["fingerprint"]
+    ):
+        return None
+    relative = relative_draft(row["pub_key"], row["fingerprint"]) / "preview.html"
+    root = cfg.home.resolve()
+    path = root / relative
+    if relative.anchor or ".." in relative.parts or path.resolve() != path or not path.is_file():
+        return None
+    return relative.as_posix()
 
 
 def check_time(db: Connection, cfg: Settings, aid: int, when: int | None, start: int) -> None:

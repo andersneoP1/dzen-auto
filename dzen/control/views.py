@@ -343,6 +343,8 @@ def rehearsal(db: Connection, cfg: Settings, aid: int, revision: int) -> Screen:
         (Mode.DRAFT, "Сохранить локальный макет", "localdraft"),
     ):
         if job := saved.get(mode):
+            if file := studio.saved_preview(cfg, row, job):
+                lines.append(f"Макет в папке данных на компьютере\n{file}")
             buttons.append(
                 [(f"{mode} · {STATUS[job['state']]} · №{job['id']}", f"job:{job['id']}:0")]
             )
