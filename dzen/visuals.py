@@ -15,7 +15,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from .assignments import SERIES
 from .config import Settings
 from .editorial import encode, structured
-from .providers import CATALOG, BudgetGuard, InvalidReply, Router
+from .providers import CATALOG, BudgetGuard, InvalidReply, Reply, Router
 from .quality import verified
 from .queue import Blocked
 
@@ -120,7 +120,12 @@ def optimize(raw: bytes) -> tuple[bytes, str, int, int]:
 
 
 def cloud(
-    db: Connection, cfg: Settings, brief: Brief, transport: httpx.BaseTransport | None = None
+    db: Connection,
+    cfg: Settings,
+    brief: Brief,
+    transport: httpx.BaseTransport | None = None,
+    *,
+    register_for: int | None = None,
 ) -> bytes:
     account = cfg.keys.get("account", "")
     if not re.fullmatch("[0-9a-f]{32}", account) or not cfg.cf_rights:
@@ -139,10 +144,24 @@ def cloud(
     try:
         if result.get("success") is not True:
             raise ValueError
-        data = base64.b64decode(result["result"]["image"], validate=True)
+        encoded = result["result"]["image"]
+        if not isinstance(encoded, str) or not 1 <= len(encoded) <= 21_333_336:
+            raise ValueError
+        data = base64.b64decode(encoded, validate=True)
+        if not 1 <= len(data) <= 16_000_000:
+            raise ValueError
     except (ValueError, TypeError, KeyError):
-        guard.finish(req, "invalid_schema")
+        guard.finish(req, "invalid_schema", reason="image_payload")
         raise InvalidReply from None
+    if register_for is not None:
+        try:
+            attach(db, cfg, register_for, brief, data, "cloudflare", rights=cfg.cf_rights)
+        except Blocked:
+            guard.finish(req, "blocked", reason="image_rejected")
+            raise
+        except OSError:
+            guard.finish(req, "blocked", reason="image_storage")
+            raise
     guard.finish(req, "ok")
     return data
 
@@ -257,6 +276,20 @@ def scenes_verified(db: Connection, cfg: Settings, aid: int, draft: dict) -> boo
     return {r[0] for r in rows} == set(ROLES)
 
 
+def original_checked(db: Connection, cfg: Settings, aid: int) -> bool:
+    if not inspection_required(db, cfg, aid):
+        return True
+    return scenes_verified(db, cfg, aid, json.loads(verified(db, aid)["draft"]))
+
+
+def validate_inspection(reply: Reply) -> None:
+    verdict = structured(reply)
+    if set(verdict) != {"matched", "artifacts"} or not all(
+        type(v) is bool for v in verdict.values()
+    ):
+        raise InvalidReply("Неверная оценка кадра")
+
+
 def inspect_images(db: Connection, cfg: Settings, aid: int, *, draft: dict | None = None) -> bool:
     """Локальное чтение облачных кадров. Генерации и отправки файлов вовне нет."""
     row = verified(db, aid)
@@ -283,12 +316,10 @@ def inspect_images(db: Connection, cfg: Settings, aid: int, *, draft: dict | Non
                 f"Тема: {draft['title']}. Анонс: {draft['description']}. "
                 f"Разделы: {headings}. Роль: {role}. Описание: {asset['alt']}."
             )
-            reply = Router(db, cfg).inspect(request, path.read_bytes())
+            reply = Router(db, cfg).inspect(
+                request, path.read_bytes(), validate=validate_inspection
+            )
             verdict = structured(reply)
-            if set(verdict) != {"matched", "artifacts"} or not all(
-                type(v) is bool for v in verdict.values()
-            ):
-                raise InvalidReply("Неверная оценка кадра")
             check = (verdict["matched"], verdict["artifacts"])
             with db:
                 db.execute(
@@ -319,5 +350,5 @@ def illustrate(db: Connection, cfg: Settings, aid: int) -> Path:
             raw = (SAMPLE_DIR / f"{name}-{brief.role}.webp").read_bytes()
             attach(db, cfg, aid, brief, raw, "sample", rights=True)
         elif cfg.cf_rights and BudgetGuard(db, cfg).enabled("cloudflare"):
-            attach(db, cfg, aid, brief, cloud(db, cfg, brief), "cloudflare", rights=cfg.cf_rights)
+            cloud(db, cfg, brief, register_for=aid)
     return manifest

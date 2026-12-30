@@ -26,7 +26,15 @@ from .quality import process, report
 from .queue import MOSCOW, Blocked, enqueue, retry, schedule, work
 from .research import collect, plan, scan
 from .runtime.instance import Instance
-from .visuals import attach, concepts, files, illustrate
+from .visuals import (
+    attach,
+    concepts,
+    files,
+    illustrate,
+    inspect_images,
+    inspection_required,
+    original_checked,
+)
 
 
 class PreviewServer(ThreadingHTTPServer):
@@ -69,7 +77,9 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
                         package = assemble(db, cfg, row["id"])
                         path = cfg.home / "articles" / f"{row['id']}.json"
                         item["next"] = "export"
-                        if (
+                        if not original_checked(db, cfg, row["id"]):
+                            item["next"] = "inspect"
+                        elif (
                             path.is_file()
                             and path.read_text(encoding="utf-8") == package.json_text()
                         ):
@@ -102,7 +112,12 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
             server.serve_forever()
     elif cmd == "visual":
         print(illustrate(db, cfg, args.id))
-        print("Готово", len(files(db, cfg, args.id)), "из 2")
+        count = len(files(db, cfg, args.id))
+        print("Сохранено", count, "из 2")
+        if count == 2 and inspection_required(db, cfg, args.id):
+            if not inspect_images(db, cfg, args.id):
+                raise Blocked("Проверьте соответствие иллюстраций теме и дефекты")
+            print("Проверены обе иллюстрации")
     elif cmd == "import-image":
         brief = next(b for b in concepts(article(db, args.id)) if b.role == args.role)
         print(

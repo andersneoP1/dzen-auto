@@ -553,10 +553,12 @@ class Router:
             raise rejected[0]
         raise InvalidReply("Неверная структура ответа провайдеров")
 
-    def inspect(self, prompt: str, image: bytes) -> Reply:
+    def inspect(
+        self, prompt: str, image: bytes, *, validate: Callable[[Reply], None] | None = None
+    ) -> Reply:
         if not image or len(image) > 16_000_000 or PRIVATE.search(prompt) or len(prompt) > 4000:
             raise Blocked("Проверьте иллюстрацию и подпись")
-        return self._call("ollama", "inspect", prompt, image=image)
+        return self._call("ollama", "inspect", prompt, image=image, validate=validate)
 
     def _call(
         self,

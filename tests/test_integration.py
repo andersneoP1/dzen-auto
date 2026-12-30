@@ -113,3 +113,85 @@ def test_model_change_invalidates_core_approval(db: Connection, tmp_path: Path) 
 def test_invalid_local_inspection_config(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         Settings(tmp_path, ollama=False, inspect_visuals=True)
+
+
+def test_bad_inspection_is_not_success_and_cannot_be_exported(
+    db: Connection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from argparse import Namespace
+
+    from dzen.__main__ import run
+    from dzen.preview import build
+    from dzen.providers import InvalidReply
+    from dzen.publishing import export
+
+    cfg = replace(fixture_live(db, tmp_path), inspect_visuals=True)
+    calls = 0
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert req.url.host == "127.0.0.1" and not db.in_transaction
+        result = {"matched": True, "artifacts": False}
+        if calls == 2:
+            result.pop("artifacts")
+        return httpx.Response(200, json={"message": {"content": json.dumps(result)}})
+
+    original = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: original(**(kw | {"transport": httpx.MockTransport(answer)}))
+    )
+    with pytest.raises(InvalidReply):
+        run(Namespace(command="visual", id=1), cfg, db)
+    assert [tuple(r) for r in db.execute("SELECT outcome,reason FROM usage ORDER BY id")] == [
+        ("ok", ""),
+        ("invalid_schema", "contract"),
+    ]
+    assert db.execute("SELECT count(*) FROM visual_checks").fetchone()[0] == 1
+    capsys.readouterr()
+    run(Namespace(command="articles"), cfg, db)
+    assert [json.loads(x)["next"] for x in capsys.readouterr().out.splitlines()] == [
+        "inspect",
+        "inspect",
+    ]
+    with pytest.raises(Blocked, match="обеих иллюстраций"):
+        export(db, cfg, 1)
+    assert not (tmp_path / "articles" / "1.json").exists()
+    with pytest.raises(Blocked, match="Нет статей"):
+        build(db, cfg)
+    assert not (tmp_path / "preview").exists()
+    assert run(Namespace(command="visual", id=1), cfg, db) == 0
+    assert export(db, cfg, 1).is_file()
+    assert len(list(build(db, cfg).glob("*.html"))) == 2
+    assert calls == 3
+
+
+@pytest.mark.parametrize("data,expected", [("", "invalid_schema"), ("YWJj", "blocked")])
+def test_bad_cloud_image_is_not_counted_as_ready(
+    db: Connection, tmp_path: Path, data: str, expected: str
+) -> None:
+    from dzen.demo import seed
+    from dzen.providers import InvalidReply
+    from dzen.quality import process
+    from dzen.visuals import cloud, concepts
+
+    cfg = Settings(
+        tmp_path,
+        keys={"cloudflare": "test", "account": "a" * 32},
+        confirmed=frozenset({"cloudflare"}),
+        cf_rights=True,
+    )
+    seed(db)
+    aid = process(db, FixtureWriter(), "sample")
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        assert not db.in_transaction
+        return httpx.Response(200, json={"success": True, "result": {"image": data}})
+
+    with pytest.raises((Blocked, InvalidReply)):
+        cloud(db, cfg, concepts(verified(db, aid))[0], httpx.MockTransport(reply), register_for=aid)
+    assert db.execute("SELECT outcome FROM usage").fetchone()[0] == expected
+    assert not db.execute("SELECT 1 FROM assets").fetchone()

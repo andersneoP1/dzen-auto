@@ -16,6 +16,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from .config import Settings
 from .publishing import assemble
 from .queue import MOSCOW, Blocked
+from .visuals import original_checked
 
 WEB = Path(__file__).with_name("web")
 BRAND = "Dzen Auto"
@@ -32,6 +33,8 @@ def posts(db: Connection, cfg: Settings, folder: Path) -> list[Post]:
         (cfg.demo,),
     ).fetchall()
     for (aid,) in ids:
+        if not original_checked(db, cfg, aid):
+            continue
         article = assemble(db, cfg, aid)
         slug = article.key
         dt = datetime.fromtimestamp(article.created, MOSCOW)

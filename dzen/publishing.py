@@ -14,7 +14,7 @@ from .config import SERVICES, Settings, service_url
 from .editorial import encode
 from .quality import verified
 from .queue import Blocked
-from .visuals import ROLES, files
+from .visuals import ROLES, files, original_checked
 
 
 @dataclass(frozen=True)
@@ -148,6 +148,8 @@ def compose(
 
 def export(db: Connection, cfg: Settings, aid: int) -> Path:
     article = assemble(db, cfg, aid)
+    if not original_checked(db, cfg, aid):
+        raise Blocked("Для экспорта нужна положительная проверка обеих иллюстраций")
     root = cfg.home / "articles"
     root.mkdir(exist_ok=True)
     path = root / f"{aid}.json"
