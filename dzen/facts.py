@@ -18,6 +18,7 @@ def prose(draft: dict) -> list[str]:
 
 
 _VALUE = r"(?:0|[1-9][0-9]{0,5})(?:[.,][0-9]{1,3})?"
+_MONEY = rf"(?:{_VALUE}|[1-9][0-9]{{0,2}}[ \u00a0\u202f][0-9]{{3}}(?:[.,][0-9]{{1,2}})?)"
 _TIME = r"секунд(?:а|ы|у)?|минут(?:а|ы|у)?|час(?:а|ов)?"
 _ITEM = (
     r"(?:первичн(?:ая|ые|ых)\s+)?запис(?:ь|и|ей)|заяв(?:ка|ки|ок|ку)|"
@@ -26,14 +27,16 @@ _ITEM = (
 )
 _LABOUR = re.compile(
     rf"(?:условный расч[её]т[.:]|допустим,|в условном примере)\s+"
-    rf"(?P<time>{_VALUE})\s+(?P<unit>{_TIME})\s+(?:×|х|x|\*|по)\s+"
-    rf"(?P<rate>{_VALUE})\s+(?:рубл(?:ь|я|ей)|₽)\s*(?:в час|/ч)\s+"
-    rf"(?:=|— это|—)\s+(?P<cost>{_VALUE})\s+(?:рубл(?:ь|я|ей)|₽)[.]?",
+    rf"(?P<time>{_VALUE})\s+(?P<unit>{_TIME})\s+(?:×|х|x|\*|(?:оплачива(?:ется|ются)\s+)?по)\s+"
+    rf"(?P<rate>{_MONEY})\s+(?:рубл(?:ь|я|ей)|₽)\s*(?:в час|/ч)"
+    rf"(?::\s*(?P=time)\s*[×хx*]\s*(?P=rate)\s*/\s*(?P<divisor>1|60|3600))?"
+    rf"\s+(?:=|— это|—)\s+(?P<cost>{_MONEY})\s+(?:рубл(?:ь|я|ей)|₽)[.]?",
     re.I,
 )
 _EXAMPLE = re.compile(
     rf"(?:условный расч[её]т[.:]|допустим,|для примера возьм[её]м|в условном примере)\s+"
-    rf"(?P<a>{_VALUE})\s+(?P<left>{_ITEM}|{_TIME})\s+"
+    rf"(?P<a>{_VALUE})\s+(?P<left>{_ITEM}|{_TIME})"
+    rf"(?P<period>\s+(?:в|за)\s+(?:смену|день|неделю|месяц|год))?\s+"
     rf"(?P<op>×|х|x|\*|по|\+|−|-)\s+(?P<b>{_VALUE})\s+(?P<right>{_TIME})"
     rf"(?:\s+(?:и|\+)\s+(?P<extra>[1-9][0-9]{{0,5}})\s+(?:{_ITEM})"
     rf"\s+(?:по|×|х|x|\*)\s+(?P<duration>{_VALUE})\s+(?P<extra_unit>{_TIME}))?"
@@ -52,8 +55,10 @@ def example_basis(part: str) -> str | None:
     text = part.strip().lower()
     if amount := _LABOUR.fullmatch(text):
         duration = seconds(amount["time"], amount["unit"])
-        rate = Decimal(amount["rate"].replace(",", "."))
-        cost = Decimal(amount["cost"].replace(",", "."))
+        rate = Decimal("".join(amount["rate"].split()).replace(",", "."))
+        cost = Decimal("".join(amount["cost"].split()).replace(",", "."))
+        if amount["divisor"] and seconds("1", amount["unit"]) * int(amount["divisor"]) != 3600:
+            return None
         if rate and duration and cost * 3600 == duration * rate:
             return "условная стоимость труда, время и часовая ставка проверены арифметически"
         return None
@@ -67,7 +72,7 @@ def example_basis(part: str) -> str | None:
     if not a or not b:
         return None
     if m["op"] in ("+", "-", "−"):
-        if m["extra"] or not re.fullmatch(_TIME, m["left"]):
+        if m["extra"] or m["period"] or not re.fullmatch(_TIME, m["left"]):
             return None
         first = seconds(m["a"], m["left"])
         expected = first + b if m["op"] == "+" else first - b
@@ -81,6 +86,34 @@ def example_basis(part: str) -> str | None:
                 return None
             expected += Decimal(m["extra"]) * duration
     return "условный расчёт, арифметика и единицы проверены" if result == expected else None
+
+
+def arithmetic(draft: dict) -> list[dict]:
+    """Диагностика первых формул не обосновывает остальные фразы абзаца."""
+    findings = []
+    duration = None
+    paragraphs = (p for section in draft["sections"] for p in section["steps"])
+    for index, part in enumerate(paragraphs, 1):
+        expression = part.strip()
+        if not example_basis(expression):
+            expression = re.split(r"(?<=\.)\s+(?=[А-ЯЁ])", expression, maxsplit=1)[0]
+            if not example_basis(expression):
+                continue
+        text = expression.lower()
+        linked = None
+        if step := _EXAMPLE.fullmatch(text):
+            duration = seconds(step["c"], step["unit"])
+        elif amount := _LABOUR.fullmatch(text):
+            linked = seconds(amount["time"], amount["unit"]) == duration
+        findings.append(
+            dict(
+                paragraph=index,
+                expression=expression,
+                standalone=expression == part.strip(),
+                linked=linked,
+            )
+        )
+    return findings
 
 
 def labour_errors(draft: dict, topic: str) -> list[str]:

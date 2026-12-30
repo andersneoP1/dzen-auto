@@ -7,7 +7,7 @@ import pytest
 
 from dzen.demo import SAMPLE_REVIEW, SampleWriter, seed
 from dzen.editorial import article, ask_json, encode, prepare, recent_patterns, sources
-from dzen.facts import example_basis, labour_errors, scrutiny
+from dzen.facts import arithmetic, example_basis, labour_errors, scrutiny
 from dzen.providers import InvalidReply, Reply
 from dzen.quality import evaluate, process
 from dzen.reading import profile, style_notes
@@ -33,6 +33,11 @@ def example(db: Connection) -> tuple[dict, list[dict]]:
         ("Допустим, 0 минут × 600 рублей в час = 0 рублей.", False),
         ("Допустим, 45 минут × 600 рублей в час = 450 рублей экономии.", False),
         ("Допустим, 45 минут × 600 рублей в час = 450 рублей. Это прибыль.", False),
+        ("Допустим, 90 минут по 1 200 ₽/ч: 90 × 1 200 / 60 = 1 800 ₽.", True),
+        ("Допустим, 90 минут по 1 200 ₽/ч: 90 × 1 200 / 30 = 1 800 ₽.", False),
+        ("Допустим, 90 минут по 1 200 ₽/ч: 60 × 1 800 / 60 = 1 800 ₽.", False),
+        ("Допустим, 90 минут по 1 200 ₽/ч = 18 00 ₽.", False),
+        ("Допустим, 1 час в неделю + 30 минут — это 90 минут.", False),
     ],
 )
 def test_hourly_cost(line: str, valid: bool) -> None:
@@ -53,6 +58,29 @@ def test_cost_needs_matching_duration(example: tuple[dict, list[dict]]) -> None:
     assert result["approved"] and all(n["basis"] for n in result["numbers"])
     draft["cta"] = "Экономия 300 рублей в час."
     assert not evaluate(draft, refs, SAMPLE_REVIEW, [])["approved"]
+
+
+def test_arithmetic_diagnostics_never_justify_neighbouring_text(
+    example: tuple[dict, list[dict]],
+) -> None:
+    draft, refs = example
+    topic = "Сколько стоит ручная работа"
+    first = "Допустим, 9 звонков за смену по 10 минут — это 90 минут."
+    second = "Допустим, 90 минут оплачиваются по 800 рублей в час: 90 × 800 / 60 = 1 200 рублей."
+    steps = draft["sections"][0]["steps"]
+    steps.extend([first + " Пояснение.", second + " Это подтверждает экономию 20 процентов."])
+    findings = arithmetic(draft)
+    assert len(findings) == 2 and findings[1]["linked"] is True
+    assert not any(c["standalone"] for c in findings)
+    assert labour_errors(draft, topic)
+    local = evaluate(draft, refs, SAMPLE_REVIEW, [], topic=topic)
+    assert not local["approved"] and any(n["basis"] is None for n in local["numbers"])
+    steps[-2:] = [first, second]
+    assert all(c["standalone"] for c in arithmetic(draft))
+    assert not labour_errors(draft, topic)
+    steps[-2] = "Допустим, 2 звонка по 10 минут — это 20 минут."
+    assert arithmetic(draft)[-1]["linked"] is False
+    assert labour_errors(draft, topic)
 
 
 def test_short_section_and_independent_classification(example: tuple[dict, list[dict]]) -> None:

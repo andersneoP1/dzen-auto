@@ -14,7 +14,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from .assignments import CONTROL, SERIES, Assignment
 from .config import TEXT_PROVIDERS, Settings
 from .editorial import article, sources, valid_draft
-from .facts import example_basis
+from .facts import arithmetic
 from .providers import BudgetGuard, independent, usage_summary
 from .quality import evaluate, evidence_errors, report
 from .queue import Blocked
@@ -34,12 +34,13 @@ MEMBER = re.compile(
 def measurements(draft: dict) -> dict:
     text = "\n".join(reading_parts(draft))
     result = profile(draft)
+    calculations = arithmetic(draft)
     return result | dict(
         sections=len(result["shape"]),
         paragraphs=sum(result["shape"]),
-        calculations=sum(
-            bool(example_basis(p)) for section in draft["sections"] for p in section["steps"]
-        ),
+        calculations=sum(c["standalone"] for c in calculations),
+        correct_expressions=len(calculations),
+        arithmetic=calculations,
         style_signals=analyze(text, plain_text=True)["features_total"],
     )
 
