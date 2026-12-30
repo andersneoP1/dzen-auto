@@ -32,6 +32,11 @@ def parse_date(value: str) -> int:
         raise Blocked("Используйте ГГГГ-ММ-ДД ЧЧ:ММ по Москве") from None
 
 
+def parse_target(value: str, now: int) -> int:
+    """Ближайшая передача. Фактическое время выхода всегда вводят явно."""
+    return now if value.strip().casefold() in {"now", "сейчас"} else parse_date(value)
+
+
 def calendar(db: Connection, start: int, end: int) -> list[Row]:
     return db.execute(
         """SELECT p.*,coalesce(p.published,p.due) moment,json_extract(e.draft,'$.title') title

@@ -19,7 +19,7 @@ PROMPTS = {
     "approve": "Проверьте текст, источники, иллюстрации и ссылку. Опишите личный вклад и проверку. Ответ согласует эту версию.",
     "reject": "Укажите причину отклонения материала.",
     "edit": "Пришлите новый текст одним сообщением до 600 знаков. Только публичные данные. После правок нужна новая рецензия.",
-    "queue": "Пришлите время выпуска в формате ГГГГ-ММ-ДД ЧЧ:ММ по Москве.",
+    "queue": "Пришлите время в формате ГГГГ-ММ-ДД ЧЧ:ММ по Москве или «сейчас» для ближайшей передачи автору. Перенос в Студию выполняет автор.",
     "link": "Пришлите публичный HTTPS-адрес услуги без персональных параметров и ключей.",
     "published": "Сверьте статус «Опубликовано», текст, изображения и ссылку в Студии. Пришлите фактическое время по Москве и публичный URL через пробел.\nГГГГ-ММ-ДД ЧЧ:ММ https://dzen.ru/a/…",
     "scheduled": "Сверьте отложенный материал в Студии. Пришлите ГГГГ-ММ-ДД ЧЧ:ММ по Москве.",
@@ -121,7 +121,7 @@ def submit(db: Connection, base: Settings, action: str, text: str, now: int) -> 
     elif kind in ("approve", "reject"):
         ed.decide(db, cfg, aid, rev, kind == "approve", text, at=now)
     elif kind == "queue":
-        rel.schedule_release(db, cfg, aid, rev, rel.parse_date(text), at=now)
+        rel.schedule_release(db, cfg, aid, rev, rel.parse_target(text, now), at=now)
     elif kind in ("published", "scheduled"):
         link = ""
         if kind == "published":

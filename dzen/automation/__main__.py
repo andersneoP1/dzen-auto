@@ -113,10 +113,9 @@ def execute(args: argparse.Namespace, db: Connection, cfg: Settings) -> object:
     elif cmd in ("approve", "reject"):
         row = ed.decide(db, cfg, aid, rev, cmd == "approve", args.note)
     elif cmd in ("queue", "unqueue"):
-        due = None
-        if cmd == "queue":
-            due = int(time.time()) if args.when == "now" else rel.parse_date(args.when)
-        row = rel.schedule_release(db, cfg, aid, rev, due)
+        now = int(time.time())
+        due = rel.parse_target(args.when, now) if cmd == "queue" else None
+        row = rel.schedule_release(db, cfg, aid, rev, due, at=now)
     elif cmd in ("handoff", "simulate"):
         row = rel.dispatch(db, cfg, aid, rev, test=cmd == "simulate")
         if row["state"] == "handoff":

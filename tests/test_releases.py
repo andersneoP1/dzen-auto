@@ -480,3 +480,22 @@ def test_calendar_is_independent_from_job_settings(db: Connection, ready: Settin
     assert ed.get(db, 1)["state"] == "queued"
     assert effective(db, cfg).interval == 60
     assert not db.execute("SELECT * FROM test_receipts").fetchone()
+
+
+def test_queue_now_uses_the_same_instant_across_second_boundary(
+    db: Connection, ready: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dzen.automation.__main__ import arguments, execute
+
+    ed.prepare(db, ready, 1, at=NOW)
+    ed.decide(db, ready, 1, 1, True, NOTE, at=NOW)
+    args = arguments().parse_args(["--demo", "queue", "1", "2", "now"])
+    instants = iter((NOW, NOW + 1))
+    with monkeypatch.context() as clock:
+        clock.setattr(time, "time", lambda: next(instants, NOW + 1))
+        execute(args, db, ready)
+    row = ed.get(db, 1)
+    assert row["due"] == row["updated"] == NOW
+    assert row["state"] == "queued" and row["published"] is None
+    with pytest.raises(Blocked):
+        rel.parse_date("сейчас")

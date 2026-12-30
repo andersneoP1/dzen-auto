@@ -339,3 +339,32 @@ def test_each_edit_field_from_rendered_buttons_and_full_last_section(
         assert not db.execute("SELECT 1 FROM control_errors").fetchone()
 
     asyncio.run(test())
+
+
+def test_nearest_handoff_from_chat_respects_publication_interval(
+    db: Connection, tmp_path: Path
+) -> None:
+    cfg = fixture_live(db, tmp_path)
+    for aid in (1, 2):
+        ed.prepare(db, cfg, aid, at=NOW)
+        ed.decide(db, cfg, aid, 1, True, "Проверены текст, источники и изображения.", at=NOW)
+    chat = Chat(db, cfg)
+    chat.now += 47
+
+    async def test() -> None:
+        await chat.send("/start")
+        for aid in (1, 2):
+            await press(chat, "pubs")
+            await press(chat, f"card:{aid}:pubs:0")
+            await press(chat, f"ask:queue:{aid}:2")
+            assert "сейчас" in chat.panel.text
+            await chat.send("Сейчас")
+            if aid == 1:
+                assert ed.get(db, aid)["due"] == chat.now
+                await press(chat, "home")
+            else:
+                assert "интервал" in chat.panel.text
+                assert ed.get(db, aid)["state"] == "approved"
+        assert not db.execute("SELECT 1 FROM publications WHERE published IS NOT NULL").fetchone()
+
+    asyncio.run(test())
