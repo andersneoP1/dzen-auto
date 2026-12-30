@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 from .assignments import SERIES
 from .privacy import PRIVATE
-from .providers import InvalidReply, Reply, Unavailable, Writer
+from .providers import InvalidReply, Reply, Router, Unavailable, Writer, independent, named_model
 from .queue import Blocked
 from .research import take
 
@@ -53,7 +53,7 @@ def structured(reply: Reply) -> dict[str, Any]:
         obj = json.loads(text)
         if isinstance(obj, dict):
             return obj
-    except ValueError:
+    except (ValueError, RecursionError):
         pass
     raise InvalidReply("Неверный формат ответа")
 
@@ -61,7 +61,12 @@ def structured(reply: Reply) -> dict[str, Any]:
 def parse_review(reply: Reply) -> dict[str, Any]:
     """Сохраняем замечания вида «фрагмент + причина» без потери решения редактора."""
     obj = structured(reply)
-    if type(obj.get("approved")) is not bool or len(encode(obj)) > 2200:
+    if (
+        set(obj) != {"issues", "unsupported", "approved"}
+        or type(obj.get("approved")) is not bool
+        or len(encode(obj)) > 2200
+        or PRIVATE.search(encode(obj))
+    ):
         raise InvalidReply("Неполная рецензия")
     for key in ("issues", "unsupported"):
         values = obj.get(key)
@@ -174,6 +179,56 @@ def valid_draft(obj: dict) -> bool:
     )
 
 
+def ask_json(
+    writer: Writer,
+    task: str,
+    context: dict[str, Any],
+    *,
+    demo: bool = False,
+    author: str = "",
+    model: str = "",
+) -> tuple[Reply, dict[str, Any]]:
+    """Проверяем контракт до выбора ответа. Содержательный отказ рецензента окончателен."""
+    question = prompt(task, context)
+    obj: dict[str, Any] = {}
+
+    def validate(reply: Reply) -> None:
+        nonlocal obj
+        if task == "review":
+            if not independent(author, model, reply.provider, reply.model, demo):
+                message = "Независимая проверка обязательна. Нужны другой провайдер и другая модель"
+                if isinstance(writer, Router):
+                    raise InvalidReply(message)
+                raise Blocked(message)
+            obj = parse_review(reply)
+        else:
+            obj = structured(reply)
+        if PRIVATE.search(encode(obj)):
+            raise Blocked("В ответе есть закрытые данные")
+        if task in ("write", "revise") and (
+            not valid_draft(obj)
+            or len(encode(obj)) > 7500
+            or (not demo and not named_model(reply.model))
+        ):
+            raise InvalidReply("Структура статьи или модель автора")
+        if task == "outline" and (
+            not isinstance(obj.get("plan"), list)
+            or not obj["plan"]
+            or not all(isinstance(s, str) and s.strip() for s in obj["plan"])
+            or [s.strip().casefold() for s in obj["plan"]]
+            == ["задача", "действие", "проверка результата"]
+            or len(encode(obj)) > 2200
+        ):
+            raise InvalidReply("Нет структуры")
+
+    if isinstance(writer, Router):
+        reply = writer.ask(task, question, exclude=author, validate=validate)
+    else:
+        reply = writer.ask(task, question, exclude=author)
+        validate(reply)
+    return reply, obj
+
+
 def prepare(
     db: Connection,
     writer: Writer,
@@ -247,18 +302,7 @@ def prepare(
     if notes_only:
         return aid
     if row["state"] == "noted":
-        outline = structured(
-            writer.ask("outline", prompt("outline", ctx | {"notes": row["notes"]}))
-        )
-        if (
-            not isinstance(outline.get("plan"), list)
-            or not outline["plan"]
-            or not all(isinstance(s, str) and s.strip() for s in outline["plan"])
-            or [s.strip().casefold() for s in outline["plan"]]
-            == ["задача", "действие", "проверка результата"]
-            or len(encode(outline)) > 2200
-        ):
-            raise InvalidReply("Нет структуры")
+        _, outline = ask_json(writer, "outline", ctx | {"notes": row["notes"]}, demo=demo)
         with db:
             db.execute(
                 "UPDATE articles SET state='outlined',outline=? WHERE id=?",
@@ -273,10 +317,7 @@ def prepare(
             ctx.update(previous=json.loads(row["draft"]), feedback=json.loads(row["review"]))
             # Для доработки есть сам черновик. Сохраняем цитаты и текст целиком.
             ctx.pop("outline")
-        response = writer.ask(task, prompt(task, ctx))
-        draft = structured(response)
-        if not valid_draft(draft) or len(encode(draft)) > 7500 or PRIVATE.search(response.text):
-            raise InvalidReply("Структура статьи")
+        response, draft = ask_json(writer, task, ctx, demo=demo)
         with db:
             db.execute(
                 """UPDATE articles SET state='draft',draft=?,author=?,model=?,reviewer=NULL,review=NULL,reviewer_model=NULL
@@ -286,24 +327,19 @@ def prepare(
         row = article(db, aid)
     if draft_only:
         return aid
-    review = writer.ask(
+    review, obj = ask_json(
+        writer,
         "review",
-        prompt(
-            "review",
-            {
-                "topic": row["topic"],
-                "format": row["format"],
-                "sources": refs,
-                "article": json.loads(row["draft"]),
-            },
-        ),
-        exclude=row["author"],
+        {
+            "topic": row["topic"],
+            "format": row["format"],
+            "sources": refs,
+            "article": json.loads(row["draft"]),
+        },
+        author=row["author"],
+        model=row["model"],
+        demo=demo,
     )
-    if review.provider == row["author"] or (
-        not demo and review.model.removesuffix(":free") == row["model"].removesuffix(":free")
-    ):
-        raise Blocked("Независимая проверка обязательна")
-    obj = parse_review(review)
     with db:
         if not db.execute(
             """UPDATE articles SET state='reviewed',reviewer=?,review=?,reviewer_model=?

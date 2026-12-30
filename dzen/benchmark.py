@@ -162,7 +162,7 @@ def indicators(draft: dict, audit: dict) -> dict:
 
 
 def measure(db: Connection, cfg: Settings, name: str, case: Case) -> dict[str, Any]:
-    router = Router(db, cfg, order=(name,))
+    router = Router(db, cfg, order=(name,), benchmark=True)
     result: dict[str, Any] = dict(
         case=case.label,
         role=case.role,

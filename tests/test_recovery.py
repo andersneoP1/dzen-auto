@@ -15,6 +15,7 @@ from dzen.providers import Reply, Unavailable
 from dzen.quality import process, verified
 from dzen.queue import MIN_INTERVAL, MOSCOW, Deferred, claim, enqueue, schedule, work
 from dzen.visuals import SAMPLE_DIR, attach, concepts
+from tests.fixtures import FixtureWriter
 
 
 def test_moscow_skips_downtime(db: Connection) -> None:
@@ -78,7 +79,7 @@ def test_wait_for_import_after_restart(db: Connection, tmp_path: Path) -> None:
     # Тестовая редакция и фиктивное происхождение существуют только в этой временной базе.
     seed(db)
     cfg = Settings(tmp_path, contact_url="https://example.org/help")
-    aid = process(db, SampleWriter(), "old")
+    aid = process(db, FixtureWriter(), "old")
     enqueue(db, "produce", "old", {"slot": "old"})
     assert work(db, lambda k, p: produce(db, cfg, p["slot"]), 100) == "waiting"
     assert db.execute("SELECT error FROM jobs").fetchone()[0] == "AwaitingImages"

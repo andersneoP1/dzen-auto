@@ -59,6 +59,9 @@ class Month:
                 "account": "0" * 32,
             },
             confirmed=frozenset({"openrouter", "gemini", "cloudflare"}),
+            # Порядок ветки 010.1 задан явно для сопоставимости прежней нагрузки.
+            authors=("openrouter", "gemini"),
+            reviewers=("openrouter", "gemini"),
             cf_rights=True,
         )
         self.db = self.open(self.cfg.home)

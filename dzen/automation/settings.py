@@ -32,7 +32,7 @@ def configured(cfg: Settings, name: str) -> bool:
     if cfg.demo or name not in CATALOG:
         return False
     if name == "ollama":
-        return True
+        return cfg.ollama
     if name == "cloudflare" and not (
         cfg.cf_rights and re.fullmatch("[0-9a-f]{32}", cfg.keys.get("account", ""))
     ):
@@ -94,9 +94,8 @@ def setting(db: Connection, cfg: Settings, revision: int, key: str, value: str) 
 def quota(db: Connection, cfg: Settings, now: int) -> list[dict]:
     opts = control(db)
     disabled = set(json.loads(opts["disabled"]))
-    blocked = (
-        opts["mode"] == "emergency"
-        or db.execute("SELECT 1 FROM usage WHERE outcome='budget_violation' LIMIT 1").fetchone()
+    blocked = opts["mode"] == "emergency" or bool(
+        db.execute("SELECT 1 FROM usage WHERE outcome='budget_violation' LIMIT 1").fetchone()
     )
     result = []
     for name, spec in CATALOG.items():

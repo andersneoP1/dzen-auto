@@ -13,13 +13,12 @@ from dzen.automation import releases as rel
 from dzen.automation.adapters import TestPublisher
 from dzen.config import Settings
 from dzen.db import connect, versions
-from dzen.demo import SampleWriter, seed
+from dzen.demo import SampleWriter
 from dzen.editorial import article
 from dzen.pipeline import demo
 from dzen.providers import Reply
-from dzen.quality import process, verified
 from dzen.queue import Blocked
-from dzen.visuals import SAMPLE_DIR, attach, concepts
+from tests.fixtures import FixtureWriter, fixture_live
 
 NOTE = "Сверены шаги, добавлено пояснение к проверке."
 NOW = rel.parse_date("2030-01-03 09:00")
@@ -183,28 +182,6 @@ def test_manual_only(db: Connection, ready: Settings) -> None:
     with pytest.raises(Blocked):
         ed.edit_draft(db, ready, 1, row["revision"], json.loads(row["draft"]))
     assert len(list((ready.home / "handoff").rglob("*.webp"))) == 2
-
-
-class FixtureWriter(SampleWriter):
-    def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
-        answer = super().ask(task, prompt, exclude=exclude)
-        return replace(
-            answer,
-            provider="gemini" if task == "review" else "groq",
-            model="mock-review" if task == "review" else "mock-writer",
-        )
-
-
-def fixture_live(db: Connection, tmp_path: Path) -> Settings:
-    """Изолированная имитация рабочего режима без ключей и сети."""
-    cfg = Settings(tmp_path, contact_url="https://example.org")
-    seed(db)
-    for i, slug in enumerate(("crm", "booking"), 1):
-        aid = process(db, FixtureWriter(), f"stub-{i}")
-        for brief in concepts(verified(db, aid)):
-            media = (SAMPLE_DIR / f"{slug}-{brief.role}.webp").read_bytes()
-            attach(db, cfg, aid, brief, media, "codex", rights=True)
-    return cfg
 
 
 def test_manual_verification_and_url_uniqueness(db: Connection, tmp_path: Path) -> None:

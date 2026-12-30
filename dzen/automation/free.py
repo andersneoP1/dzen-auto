@@ -70,7 +70,7 @@ def request_matches(
 
 def cost_alarm(reply: dict) -> bool:
     """Отсутствующее поле не подтверждает стоимость. Сигнал ненулевой цены останавливает сеть."""
-    for source in (reply, reply.get("usage"), reply.get("usageMetadata")):
+    for source in (reply, reply.get("usage"), reply.get("usageMetadata"), reply.get("error")):
         if not isinstance(source, dict):
             continue
         for key in ("cost", "total_cost", "totalCost"):

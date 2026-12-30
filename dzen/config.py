@@ -10,6 +10,13 @@ from .privacy import PRIVATE
 from .queue import MIN_INTERVAL, Blocked
 
 ROOT = Path(__file__).resolve().parents[1]
+TEXT_PROVIDERS = ("openrouter", "gemini", "groq")
+AUTHORS = ("gemini", "groq")
+REVIEWERS = ("openrouter", "groq")
+
+
+def valid_routes(routes: tuple[str, ...]) -> bool:
+    return len(set(routes)) == len(routes) and set(routes) <= set(TEXT_PROVIDERS)
 
 
 @dataclass(frozen=True)
@@ -29,6 +36,13 @@ class Settings:
     enrich: bool = False
     service_urls: dict[str, str] = field(default_factory=dict)
     scope: str = ""
+    authors: tuple[str, ...] = AUTHORS
+    reviewers: tuple[str, ...] = REVIEWERS
+    ollama: bool = True
+
+    def __post_init__(self) -> None:
+        if not all(routes and valid_routes(routes) for routes in (self.authors, self.reviewers)):
+            raise ValueError("DA_AUTHOR_ROUTES или DA_REVIEW_ROUTES")
 
 
 SERVICES = {
@@ -103,4 +117,7 @@ def load(demo: bool = False) -> Settings:
         enrich=value("DA_FETCH_FULL") == "1",
         service_urls={c: value(f"DA_{slug.upper()}_URL") for c, slug in SERVICES.items()},
         cf_rights=value("DA_CF_RIGHTS_CONFIRMED") == "1",
+        authors=items("DA_AUTHOR_ROUTES") if "DA_AUTHOR_ROUTES" in env else AUTHORS,
+        reviewers=items("DA_REVIEW_ROUTES") if "DA_REVIEW_ROUTES" in env else REVIEWERS,
+        ollama=value("DA_OLLAMA", "1") == "1",
     )

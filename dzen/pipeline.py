@@ -3,7 +3,7 @@ from sqlite3 import Connection
 
 from .config import Settings, service_url
 from .demo import SampleWriter, seed
-from .providers import TEXT_PROVIDERS, Router, Unavailable
+from .providers import Router, Unavailable
 from .publishing import export
 from .quality import process
 from .queue import AwaitingImages, Blocked
@@ -38,7 +38,7 @@ def produce(db: Connection, cfg: Settings, slot: str) -> None:
     ).fetchone()
     writer = Router(db, cfg)
     if not known or known["state"] not in ("draft", "reviewed", "accepted", "rejected"):
-        if sum(writer.guard.enabled(n) for n in TEXT_PROVIDERS) < 2:
+        if not writer.can_pair():
             raise Blocked("Нужно два бесплатных облачных провайдера")
     if not known and cfg.feeds:
         results = scan(db, cfg.feeds, cfg)

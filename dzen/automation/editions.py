@@ -9,11 +9,11 @@ from sqlite3 import Connection, Row
 
 from ..config import Settings
 from ..demo import SampleWriter
-from ..editorial import STYLES, article, encode, prompt, sources, structured, valid_draft
+from ..editorial import STYLES, article, ask_json, encode, sources, structured, valid_draft
 from ..privacy import PRIVATE
-from ..providers import TEXT_PROVIDERS, InvalidReply, Reply, Router, Writer
+from ..providers import TEXT_PROVIDERS, Reply, Router, Writer, independent, named_model
 from ..publishing import PreparedArticle, assemble, compose
-from ..quality import MAX_REVISIONS, evaluate, sources_hash
+from ..quality import MAX_REVISIONS, edition_revision, evaluate, sources_hash
 from ..queue import Blocked
 
 EDITABLE = {"draft", "changes", "reviewed", "rejected", "approved", "queued"}
@@ -96,32 +96,6 @@ def identity(base: PreparedArticle, source: Row, refs: list[dict]) -> str:
             ]
         ).encode()
     ).hexdigest()
-
-
-def named_model(name: str | None) -> str:
-    """У бесплатного агрегатора может быть известно только имя маршрута."""
-    model = (name or "").strip().casefold().removesuffix(":free").split("/")[-1]
-    return "" if model in {"free", "auto", "unknown"} else model
-
-
-def independent(author: str, model: str, reviewer: str, other: str, demo: bool) -> bool:
-    if (
-        not author
-        or not reviewer
-        or not model
-        or not other
-        or author.casefold() == reviewer.casefold()
-    ):
-        return False
-    if demo:
-        return True
-    return (
-        author in TEXT_PROVIDERS
-        and reviewer in TEXT_PROVIDERS
-        and bool(named_model(model))
-        and bool(named_model(other))
-        and named_model(model) != named_model(other)
-    )
 
 
 def clean_review(obj: dict) -> bool:
@@ -354,7 +328,7 @@ def remaining_rewrites(db: Connection, aid: int) -> int:
             WHERE article_id=? AND rewrite_revision IS NOT NULL""",
         (aid,),
     ).fetchone()[0]
-    return max(0, MAX_REVISIONS - article(db, aid)["revisions"] - used)
+    return max(0, MAX_REVISIONS - edition_revision(db, article(db, aid)) - used)
 
 
 def request_rewrite(
@@ -392,8 +366,8 @@ def rewrite_copy(db: Connection, cfg: Settings, row: Row, writer: Writer, at: in
             "constraint": "Сохрани массив evidence без изменений.",
         },
     }
-    reply = writer.ask("revise", prompt("revise", context))
-    return edit_draft(db, cfg, aid, row["revision"], structured(reply), at=at, rewrite=reply)
+    reply, draft = ask_json(writer, "revise", context)
+    return edit_draft(db, cfg, aid, row["revision"], draft, at=at, rewrite=reply)
 
 
 @dataclass(frozen=True)
@@ -431,43 +405,19 @@ def assess_copy(db: Connection, cfg: Settings, row: Row, writer: Writer) -> Revi
     )
     if details["errors"]:
         return Review("local", "rules", details)
-    reply = writer.ask(
+    reply, obj = ask_json(
+        writer,
         "review",
-        prompt(
-            "review",
-            {
-                "topic": source["topic"],
-                "format": source["format"],
-                "sources": refs,
-                "article": draft,
-            },
-        ),
-        exclude=row["writer"],
+        {
+            "topic": source["topic"],
+            "format": source["format"],
+            "sources": refs,
+            "article": draft,
+        },
+        author=row["writer"],
+        model=row["writer_model"],
+        demo=cfg.demo,
     )
-    if not independent(row["writer"], row["writer_model"], reply.provider, reply.model, cfg.demo):
-        raise Blocked("Нужны другой провайдер и другая модель")
-    obj = structured(reply)
-    if (
-        len(encode(obj)) > 2200
-        or type(obj.get("approved")) is not bool
-        or PRIVATE.search(encode(obj))
-    ):
-        raise InvalidReply("Неполная рецензия")
-    for key in ("issues", "unsupported"):
-        remarks = obj.get(key)
-        if not isinstance(remarks, list):
-            raise InvalidReply("Неполная рецензия")
-        for i, remark in enumerate(remarks):
-            if isinstance(remark, str) and remark.strip():
-                continue
-            if (
-                isinstance(remark, dict)
-                and set(remark) == {"fragment", "reason"}
-                and all(isinstance(s, str) and s.strip() for s in remark.values())
-            ):
-                remarks[i] = f"«{remark['fragment']}» — {remark['reason']}"
-            else:
-                raise InvalidReply("Неясное замечание редактора")
     details["review"] = obj
     if not obj["approved"] or obj["issues"] or obj["unsupported"]:
         details["errors"].append("Нет одобрения независимого редактора")

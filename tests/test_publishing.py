@@ -118,16 +118,16 @@ def test_queue_to_package(
         calls.append(req.url.host)
         if req.url.host == "127.0.0.1":
             out = {"message": {"content": "тезисы"}}
-        elif req.url.host == "openrouter.ai":
+        elif req.url.host == "generativelanguage.googleapis.com":
             if calls.count(req.url.host) == 1:
                 obj = {"plan": ["план"]}
             else:
                 obj = json.loads(content("examples.json"))["CRM"]
                 obj["evidence"] = [{"url": SAMPLES[0].url, "quote": SAMPLES[0].body}]
-            out = {"choices": [{"message": {"content": encode(obj)}}]}
-        elif req.url.host == "generativelanguage.googleapis.com":
+            out = {"candidates": [{"content": {"parts": [{"text": encode(obj)}]}}]}
+        elif req.url.host == "openrouter.ai":
             text = encode({"approved": True, "unsupported": [], "issues": []})
-            out = {"candidates": [{"content": {"parts": [{"text": text}]}}]}
+            out = {"choices": [{"message": {"content": text}}], "model": "vendor/reviewer:free"}
         elif req.url.host == "api.cloudflare.com":
             if pause_detail and calls.count(req.url.host) == 2:
                 return httpx.Response(429, headers={"retry-after": "3600"})

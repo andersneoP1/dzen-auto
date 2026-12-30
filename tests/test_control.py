@@ -385,6 +385,9 @@ def test_worker_owner_studio_and_utm_in_one_flow(
     cfg = Settings(
         tmp_path,
         contact_url="https://example.org/contact",
+        # Явная смена ролей проверяет совместимость с прежним порядком.
+        authors=("openrouter",),
+        reviewers=("gemini",),
         cf_rights=True,
         keys={"cloudflare": "test", "openrouter": "test", "gemini": "test", "account": "a" * 32},
         confirmed=frozenset({"cloudflare", "openrouter", "gemini"}),
