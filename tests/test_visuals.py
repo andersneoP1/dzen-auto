@@ -73,6 +73,10 @@ def test_inspection_is_local_only(db: Connection, tmp_path: Path) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "127.0.0.1" and "authorization" not in request.headers
         assert json.loads(request.content)["messages"][0]["images"]
+        schema = json.loads(request.content)["format"]
+        assert schema["required"] == ["matched", "artifacts"]
+        assert all(schema["properties"][k] == {"type": "boolean"} for k in schema["required"])
+        assert schema["additionalProperties"] is False
         assert not db.in_transaction
         return httpx.Response(200, json={"message": {"content": "{}"}})
 

@@ -74,6 +74,12 @@ TASKS = {"outline", "write", "review", "revise", "probe"}
 # Выпуск из пяти материалов. При 1024×1024 и четырёх шагах FLUX.1 schnell
 # расчёт для 16 кадров составляет 921,6 нейрона из 10 000 на Workers Free.
 SERIES_CF_ATTEMPTS = 16
+INSPECTION_SCHEMA = {
+    "type": "object",
+    "properties": {"matched": {"type": "boolean"}, "artifacts": {"type": "boolean"}},
+    "required": ["matched", "artifacts"],
+    "additionalProperties": False,
+}
 
 
 def free_route() -> dict[str, Any]:
@@ -104,9 +110,14 @@ def allowed(name: str, task: str, body: dict[str, Any]) -> bool:
             and not PRIVATE.search(body["prompt"])
         )
     if name == "ollama":
+        fields = {"model", "messages", "stream", "think", "options"}
+        if task == "inspect":
+            fields.add("format")
+            if body.get("format") != INSPECTION_SCHEMA:
+                return False
         return (
             task in ("notes", "inspect")
-            and set(body) == {"model", "messages", "stream", "think", "options"}
+            and set(body) == fields
             and body["model"] == CATALOG[name].model
             and body["stream"] is False
             and body["think"] is False
@@ -364,6 +375,7 @@ class Router:
         elif name == "ollama":
             body.update(stream=False, think=False, options={"num_ctx": 4096, "num_predict": 350})
             if image is not None:
+                body["format"] = INSPECTION_SCHEMA
                 body["messages"][0]["images"] = [base64.b64encode(image).decode("ascii")]
         else:
             headers = {"Authorization": "Bearer " + key}
