@@ -84,3 +84,9 @@ def test_edit_requires_unreviewed_cloud_draft(db: Connection) -> None:
     assert article(db, aid)["state"] == "revision"
     with pytest.raises(Blocked):
         edit_draft(db, aid, changed["draft"], json.loads(before), contributor="Автор")
+    revised = edited | {"cta": "Обсудите обезличенный пример на консультации."}
+    edit_draft(db, aid, changed["draft"], revised, contributor="Автор", revision=True)
+    row = article(db, aid)
+    assert row["state"] == "draft" and row["review"] is None and row["revisions"] == 1
+    assert db.execute("SELECT COUNT(*) FROM checks").fetchone()[0] == 1
+    assert db.execute("SELECT COUNT(*) FROM editorial_edits").fetchone()[0] == 2

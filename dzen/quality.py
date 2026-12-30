@@ -404,19 +404,36 @@ def verified(db: Connection, aid: int) -> Row:
     return row
 
 
-def edit_draft(db: Connection, aid: int, expected: str, draft: dict, *, contributor: str) -> None:
+def edit_draft(
+    db: Connection,
+    aid: int,
+    expected: str,
+    draft: dict,
+    *,
+    contributor: str,
+    revision: bool = False,
+) -> None:
     """Редакторская правка до рецензии. Храним исходный ответ только в рабочей БД."""
     row = article(db, aid)
     if (
         row["demo"]
-        or row["state"] != "draft"
-        or row["review"] is not None
+        or row["state"] != ("revision" if revision else "draft")
+        or bool(row["review"]) != revision
         or row["author"] not in TEXT_PROVIDERS
         or not row["draft"]
         or row["draft"] != expected
         or contributor not in ("Codex", "Автор")
     ):
         raise Blocked("Нужен актуальный облачный черновик до рецензии")
+    if revision and not (
+        1 <= row["revisions"] <= MAX_REVISIONS
+        and db.execute(
+            """SELECT 1 FROM checks WHERE article_id=? AND revision=?
+               AND json_extract(report,'$.approved')=0""",
+            (aid, row["revisions"] - 1),
+        ).fetchone()
+    ):
+        raise Blocked("Для доработки нужен сохранённый разбор предыдущей версии")
     text = encode(draft)
     refs = sources(db, row["topic_id"])
     if (
@@ -443,7 +460,11 @@ def edit_draft(db: Connection, aid: int, expected: str, draft: dict, *, contribu
             ),
         ).rowcount:
             raise Blocked("Эта версия уже отредактирована")
-        db.execute("UPDATE articles SET draft=? WHERE id=?", (text, aid))
+        db.execute(
+            """UPDATE articles SET draft=?,state='draft',reviewer=NULL,reviewer_model=NULL,review=NULL
+               WHERE id=?""",
+            (text, aid),
+        )
 
 
 def process(
