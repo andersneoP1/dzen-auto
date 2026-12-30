@@ -132,3 +132,58 @@ def test_observations_require_matching_measurements(pinned: Settings) -> None:
         file.write_text(encode(dict(digest=digest, notes=data)), encoding="utf-8")
         with pytest.raises(Blocked):
             observations(pinned, records)
+
+
+def test_new_assignment_keeps_history_and_slot(db: Connection, pinned: Settings) -> None:
+    from dzen.editorial import article, encode, prepare
+    from dzen.providers import Reply
+    from dzen.quality import edition_revision, process, recommission
+
+    item = SERIES[1]
+    brief = "Составьте новый план с другим учебным примером и сравнением двух условий на смене."
+
+    class Writer:
+        def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
+            if task == "outline":
+                assert (brief in prompt) == (article(db, 2)["revisions"] > 2)
+                return Reply(encode({"plan": ["Замер времени"]}), "groq", "test")
+            if task == "review":
+                return Reply(
+                    encode(dict(approved=False, issues=["Слишком коротко"], unsupported=[])),
+                    "gemini",
+                    "other",
+                )
+            draft = dict(
+                title="Как замерить время на запись в салоне",
+                description="Учебный пример",
+                sections=[dict(heading="Замер", steps=["Проверьте журнал."])],
+                evidence=[dict(url=r["url"], quote=r["body"]) for r in item.sources],
+                cta="Опишите процесс.",
+            )
+            return Reply(encode(draft), "groq", "test")
+
+    with pytest.raises(Blocked):
+        recommission(db, 2, "", brief)
+    with pytest.raises(Blocked, match="двух доработок"):
+        process(db, Writer(), item.slot)
+    old = article(db, 2)
+    for expected, assignment in [
+        (old["draft"] + " ", brief),
+        (old["draft"], brief + " test@example.org"),
+    ]:
+        with pytest.raises(Blocked):
+            recommission(db, 2, expected, assignment)
+    recommission(db, 2, old["draft"], brief)
+    row = article(db, 2)
+    assert row["state"] == "noted" and not row["draft"] and not row["reviewer"]
+    assert row["topic_id"] == old["topic_id"] and row["source_ids"] == old["source_ids"]
+    assert edition_revision(db, row) == 0 and row["revisions"] == 3
+    assert json.loads(db.execute("SELECT snapshot FROM rejected_editions").fetchone()[0]) == dict(
+        old
+    )
+    assert prepare(db, Writer(), item.slot, draft_only=True) == 2
+    with pytest.raises(Blocked, match="двух доработок"):
+        process(db, Writer(), item.slot)
+    assert db.execute("SELECT count(*) FROM checks WHERE article_id=2").fetchone()[0] == 6
+    with pytest.raises(Blocked):
+        recommission(db, 2, article(db, 2)["draft"], brief)

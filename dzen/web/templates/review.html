@@ -84,7 +84,7 @@ footer{border-top:1px solid var(--ink);padding:22px 0 46px;display:flex;justify-
 {% if p.approved %}<p>Черновик · {{ p.author }}<br><small>{{ p.model }}</small></p>
 {% if p.contributor %}<p>Доработка · {{ p.contributor }}</p>{% endif %}
 <p>Рецензия · {{ p.reviewer }}<br><small>{{ p.reviewer_model }}</small></p>
-<p>Раундов проверки · {{ p.reviews }}</p>{% endif %}
+<p>Редакций · {{ p.editions }}<br>Всего рецензий · {{ p.reviews }}</p>{% endif %}
 <a href="#top">↑ К оглавлению</a></aside>
 <div>
 <h2>{{ p.draft.title if p.draft else p.topic }}</h2>

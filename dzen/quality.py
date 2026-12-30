@@ -11,6 +11,7 @@ import httpx
 from humanizer_ru.scan_soft_signals import analyze
 from rapidfuzz import fuzz
 
+from .assignments import SERIES
 from .editorial import article, encode, prepare, sources, valid_draft
 from .privacy import PRIVATE
 from .providers import TEXT_PROVIDERS, Unavailable, Writer
@@ -415,6 +416,55 @@ def verified(db: Connection, aid: int) -> Row:
     return row
 
 
+def edition_revision(db: Connection, row: Row) -> int:
+    start = db.execute(
+        "SELECT coalesce(max(last_revision)+1,0) FROM rejected_editions WHERE article_id=?",
+        (row["id"],),
+    ).fetchone()[0]
+    return row["revisions"] - start
+
+
+def recommission(db: Connection, aid: int, expected: str, brief: str) -> None:
+    """По отдельному заданию редактора начать новый план, сохранив отклонённую редакцию."""
+    if not 60 <= len(brief.strip()) <= 1200 or PRIVATE.search(brief):
+        raise Blocked("Нужно новое задание без закрытых данных")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = article(db, aid)
+        slot = db.execute("SELECT slot FROM topics WHERE id=?", (row["topic_id"],)).fetchone()[0]
+        item = next((i for i in SERIES if i.slot == slot and i.title == row["topic"]), None)
+        if (
+            row["demo"]
+            or row["state"] != "rejected"
+            or row["draft"] != expected
+            or row["author"] not in TEXT_PROVIDERS
+            or not item
+            or item.sources != sources(db, row["topic_id"])
+            or edition_revision(db, row) != MAX_REVISIONS
+            or not db.execute(
+                """SELECT 1 FROM checks WHERE article_id=? AND revision=?
+                   AND json_extract(report,'$.approved')=0""",
+                (aid, row["revisions"]),
+            ).fetchone()
+            or db.execute(
+                "SELECT 1 FROM rejected_editions WHERE article_id=? AND new_brief=?", (aid, brief)
+            ).fetchone()
+        ):
+            raise Blocked("Для нового задания нужна отклонённая редакция серии")
+        db.execute(
+            """INSERT INTO rejected_editions(article_id,last_revision,snapshot,new_brief)
+               VALUES(?,?,?,?)""",
+            (aid, row["revisions"], encode(dict(row)), brief),
+        )
+        db.execute(
+            """UPDATE articles SET state='noted',revisions=revisions+1,outline=NULL,draft=NULL,
+               author=NULL,model=NULL,review=NULL,reviewer=NULL,reviewer_model=NULL,quality=NULL
+               WHERE id=?""",
+            (aid,),
+        )
+        db.execute("UPDATE topics SET state='assigned' WHERE id=?", (row["topic_id"],))
+
+
 def edit_draft(
     db: Connection,
     aid: int,
@@ -437,7 +487,7 @@ def edit_draft(
     ):
         raise Blocked("Нужен актуальный облачный черновик до рецензии")
     if revision and not (
-        1 <= row["revisions"] <= MAX_REVISIONS
+        1 <= edition_revision(db, row) <= MAX_REVISIONS
         and db.execute(
             """SELECT 1 FROM checks WHERE article_id=? AND revision=?
                AND json_extract(report,'$.approved')=0""",
@@ -548,7 +598,7 @@ def process(
                 )
                 db.execute("UPDATE topics SET state='accepted' WHERE id=?", (row["topic_id"],))
                 return aid
-            if row["revisions"] < MAX_REVISIONS:
+            if edition_revision(db, row) < MAX_REVISIONS:
                 review["local"] = errors
                 review["statements"] = details["unsupported"][:5]
                 review["unverified_numbers"] = [

@@ -212,6 +212,13 @@ def prepare(
             if slot == item.slot and item.title == row["topic"]:
                 ctx["assignment"] = item.angle
                 ctx["setting"] = item.cover[0]
+                replacement = db.execute(
+                    """SELECT new_brief FROM rejected_editions WHERE article_id=?
+                       ORDER BY last_revision DESC LIMIT 1""",
+                    (aid,),
+                ).fetchone()
+                if replacement:
+                    ctx["new_brief"] = replacement[0]
                 ctx["editorial_notes"] = (
                     "Привяжи материал к этой рабочей ситуации. В начале покажи выбор или "
                     "короткий диалог как явно воображаемый пример. От 300 до 420 слов. "

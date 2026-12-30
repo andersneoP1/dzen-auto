@@ -107,6 +107,9 @@ def make_entry(
             reviewer=accepted["reviewer"],
             reviewer_model=accepted["reviewer_model"],
             reviews=accepted["revisions"] + 1,
+            editions=db.execute(
+                "SELECT count(*)+1 FROM rejected_editions WHERE article_id=?", (aid,)
+            ).fetchone()[0],
             draft=json.loads(accepted["draft"]),
         )
         for role, (asset, path) in files(db, cfg, aid).items():
