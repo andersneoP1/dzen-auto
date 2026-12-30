@@ -58,20 +58,19 @@ class Brief:
 
 
 def concepts(row: Row) -> list[Brief]:
-    draft = json.loads(row["draft"])
     for item in SERIES:
         if not row["demo"] and row["topic"] == item.title:
             return [
                 Brief(
                     role,
-                    f"Реалистичная редакционная фотография для журнала о малом бизнесе. {scene} "
-                    "Естественный рассеянный свет, точные пропорции, живая фактура, "
-                    "сдержанная цветокоррекция. Горизонтальная композиция с запасом по краям. "
-                    "Без читаемых надписей, логотипов, графики, роботов и неоновых эффектов.",
+                    f"Authentic editorial photograph for a small business magazine. {scene} "
+                    "Natural proportions, subtle film grain, balanced framing with space at edges. "
+                    "Unbranded objects, no visible text, no graphics or watermarks.",
                     alt,
                 )
                 for role, (alt, scene) in zip(ROLES, (item.cover, item.detail), strict=True)
             ]
+    draft = json.loads(row["draft"])
     _, cover, detail = OBJECTS[row["category"]]
     result = []
     for role, subject, context in zip(
