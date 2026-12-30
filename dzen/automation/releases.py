@@ -10,6 +10,7 @@ from ..publishing import Publisher, Receipt
 from ..queue import MOSCOW, Blocked
 from .adapters import ManualPublisher, TestPublisher, bundle
 from .editions import expect, get, package, seconds, transition
+from .settings import control
 
 PENDING = {"handoff", "scheduled", "studio_draft", "processing"}
 YEAR = 365 * 86400
@@ -146,6 +147,8 @@ def dispatch(
     when = max(row["due"], now)
     with db:
         db.execute("BEGIN IMMEDIATE")
+        if control(db)["mode"] == "emergency":
+            raise Blocked("Сначала снимите аварийную блокировку")
         validate_time(db, cfg, aid, when, now)
         if db.execute(
             """SELECT 1 FROM publications WHERE article_id!=? AND demo=?
@@ -185,7 +188,7 @@ def reconcile(
         ).fetchone():
             with db:
                 return transition(
-                    db, row, "queued", now, "В тестовом журнале нет операции", adapter=None
+                    db, row, "queued", now, "В тестовом журнале нет операции", adapter="test"
                 )
         receipt = TestPublisher(db, row["approved_hash"]).lookup(current)
     elif row["adapter"] == "manual":
@@ -232,7 +235,8 @@ def verify_studio(
         db.execute("BEGIN IMMEDIATE")
         detail = "Сверено автором в Студии"
         if state == "published":
-            if moment is None or moment > now or moment < article_created(db, aid):
+            # Студия и пульт показывают точность до минуты.
+            if moment is None or moment > now or moment // 60 < article_created(db, aid) // 60:
                 raise Blocked("Нужно фактическое время выхода статьи")
             link = studio_url(url)
             if db.execute("SELECT 1 FROM publications WHERE url=?", (link,)).fetchone():

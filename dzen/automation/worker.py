@@ -64,6 +64,30 @@ def handle(db: Connection, cfg: Settings, kind: str, data: dict) -> None:
         raise Blocked("Нет обработчика")
 
 
+def resume_local(db: Connection, cfg: Settings, now: int) -> bool:
+    """После аварии сверяем только журнал теста и каталог передачи. Внешнего POST нет."""
+    row = db.execute(
+        """SELECT article_id,revision FROM publications WHERE state='sending'
+                      AND demo=? AND updated<=? ORDER BY updated LIMIT 1""",
+        (cfg.demo, now - 120),
+    ).fetchone()
+    if not row:
+        return False
+    aid, rev = row
+    try:
+        rel.reconcile(db, cfg, aid, rev, at=now)
+    except Exception as exc:
+        db.rollback()
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            current = ed.get(db, aid)
+            if current["revision"] != rev:
+                return True
+            ed.transition(db, current, "uncertain", now, "Нужна сверка каталога или квитанции")
+        error(db, "Сверка передачи", exc, now)
+    return True
+
+
 def step(db: Connection, base: Settings, *, at: int | None = None) -> str:
     now = ed.seconds(at)
     cfg = effective(db, base)
@@ -73,17 +97,21 @@ def step(db: Connection, base: Settings, *, at: int | None = None) -> str:
         db.execute("""DELETE FROM review_wait WHERE NOT EXISTS (
           SELECT 1 FROM publications p WHERE p.article_id=review_wait.article_id
           AND p.state='review' AND p.revision=review_wait.revision)""")
+    if resume_local(db, cfg, now):
+        return "recovery"
     if recheck(db, cfg, now):
         return "review"
     for row in db.execute(
-        """SELECT article_id,revision FROM publications WHERE state='queued'
+        """SELECT article_id,revision,adapter FROM publications WHERE state='queued'
             AND due<=? AND demo=? ORDER BY due,article_id LIMIT 5""",
         (now, cfg.demo),
     ).fetchall():
         if control(db)["mode"] != "running":
             return "paused"
         try:
-            rel.dispatch(db, cfg, *row, at=now)
+            rel.dispatch(
+                db, cfg, row["article_id"], row["revision"], test=row["adapter"] == "test", at=now
+            )
             return "handoff"
         except Blocked:
             # До разрешения конфликта материал остаётся в календаре. Напоминание идёт автору.

@@ -411,3 +411,54 @@ def test_rewrite_cancelled_before_answer(db: Connection, tmp_path: Path) -> None
     assert ed.get(db, 1)["state"] == "rejected"
     assert ed.get(db, 1)["draft"] == row["draft"]
     assert db.execute("SELECT COUNT(*) FROM editions").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_interrupted_dispatch_recovers_after_restart_once(
+    db: Connection, ready: Settings, monkeypatch: pytest.MonkeyPatch, recorded: bool
+) -> None:
+    from dzen.automation.settings import setting
+    from dzen.automation.worker import step
+
+    rev = queue(db, ready)
+    send = TestPublisher.publish
+
+    def interrupt(*args: object, **kwargs: object) -> None:
+        if recorded:
+            send(*args, **kwargs)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(TestPublisher, "publish", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            rel.dispatch(db, ready, 1, rev, test=True, at=NOW)
+    with closing(connect(ready.home)) as other:
+        setting(other, ready, 1, "mode", "running")
+        assert step(other, ready, at=NOW + 119) == "idle"
+        assert step(other, ready, at=NOW + 120) == "recovery"
+        if not recorded:
+            assert ed.get(other, 1)["state"] == "queued"
+            assert step(other, ready, at=NOW + 121) == "handoff"
+        assert ed.get(other, 1)["state"] == "simulated"
+        assert ed.get(other, 1)["published"] == (NOW if recorded else NOW + 121)
+        assert step(other, ready, at=NOW + 140) == "idle"
+        assert other.execute("SELECT COUNT(*) FROM test_receipts").fetchone()[0] == 1
+        assert not (ready.home / "handoff").exists()
+
+
+def test_emergency_covers_cli_and_manual_handoff(db: Connection, ready: Settings) -> None:
+    import argparse
+
+    from dzen.__main__ import run
+    from dzen.automation.settings import setting
+
+    rev = queue(db, ready)
+    setting(db, ready, 1, "mode", "emergency")
+    for test in (False, True):
+        with pytest.raises(Blocked, match="аварийную"):
+            rel.dispatch(db, ready, 1, rev, test=test, at=NOW)
+    assert ed.get(db, 1)["state"] == "queued"
+    with pytest.raises(Blocked, match="аварийная"):
+        run(argparse.Namespace(command="work"), ready, db)
+    assert not db.execute("SELECT 1 FROM test_receipts").fetchone()
+    assert not (ready.home / "handoff").exists()

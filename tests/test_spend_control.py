@@ -61,6 +61,7 @@ def test_reserved_request_cannot_be_relabelled_after_cost_signal(
     guard = BudgetGuard(db, cfg)
     guard.finish(1, "ok")
     assert db.execute("SELECT outcome FROM usage").fetchone()[0] == "budget_violation"
+    assert db.execute("SELECT mode FROM control").fetchone()[0] == "emergency"
     with pytest.raises(Blocked):
         setting(db, cfg, 1, "mode", "running")
     with pytest.raises(Blocked):
@@ -68,3 +69,23 @@ def test_reserved_request_cannot_be_relabelled_after_cost_signal(
     assert cost_alarm({"usageMetadata": {"totalCost": "unknown"}})
     assert cost_alarm({"cost": "NaN"})
     assert not cost_alarm({"usage": {"cost": "0.00000"}})
+
+
+def test_secret_echo_cannot_reach_another_model(db: Connection, tmp_path: Path) -> None:
+    fake = "local-test-credential"
+    cfg = Settings(tmp_path, keys={"groq": fake}, confirmed=frozenset({"groq"}))
+    calls = []
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        calls.append(req.url.path)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "echo " + fake}}]})
+
+    client = Router(db, cfg, httpx.MockTransport(reply))
+    with pytest.raises(Blocked):
+        client.ask("write", "запрос " + fake)
+    assert not calls
+    with pytest.raises(Blocked) as exc:
+        client.ask("write", "пример")
+    assert len(calls) == 1 and fake not in str(exc.value)
+    assert db.execute("SELECT outcome FROM usage").fetchone()[0] == "private_response"
+    assert not any(fake in statement for statement in db.iterdump())

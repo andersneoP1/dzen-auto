@@ -75,6 +75,7 @@ async def child_step(cfg: Settings, run: str, timeout: float = MAX_STEP) -> str:
         "idle",
         "review",
         "handoff",
+        "recovery",
         "done",
         "failed",
         "waiting",

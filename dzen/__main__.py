@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from . import benchmark
+from .automation.settings import control, effective
 from .config import Settings, load
 from .db import backup, connect
 from .demo import SampleWriter, seed
@@ -46,6 +47,9 @@ def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any
 
 def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     cmd = args.command
+    base = cfg
+    if cmd != "backup":
+        cfg = effective(db, base)
     if cmd == "benchmark":
         print(benchmark.compare(db, cfg, tuple(args.providers)))
     elif cmd == "articles":
@@ -177,11 +181,12 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
         print(schedule(db, cfg.daily, datetime.now(MOSCOW)))
     elif cmd in ("work", "serve"):
         while True:
+            if control(db)["mode"] == "emergency":
+                raise Blocked("Включена аварийная остановка")
+            cfg = effective(db, base)
             if cmd == "serve":
                 schedule(db, cfg.daily, datetime.now(MOSCOW))
-            result = work(
-                db, lambda k, p: handle(db, cfg, k, p), interval=cfg.interval, daily=cfg.daily
-            )
+            result = work(db, partial(handle, db, cfg), interval=cfg.interval, daily=cfg.daily)
             if cmd == "work":
                 print(result or "Пусто")
                 return int(result not in (None, "done"))

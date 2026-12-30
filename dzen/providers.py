@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from .automation.free import cost_alarm, request_matches
+from .automation.free import contains_key, cost_alarm, request_matches
 from .config import Settings
 from .privacy import PRIVATE
 from .queue import Blocked, Deferred
@@ -184,10 +184,14 @@ class BudgetGuard:
 
     def finish(self, request: int, outcome: str, tokens: int = 0, pause: int = 0) -> None:
         with self.db:
-            self.db.execute(
+            changed = self.db.execute(
                 "UPDATE usage SET outcome=?,tokens=?,cooldown=? WHERE id=? AND outcome='reserved'",
                 (outcome, tokens, int(time.time()) + pause, request),
-            )
+            ).rowcount
+            if changed and outcome == "budget_violation":
+                self.db.execute(
+                    "UPDATE control SET mode='emergency',revision=revision+1 WHERE id=1"
+                )
 
     def post(
         self,
@@ -309,8 +313,13 @@ class Router:
         except (IndexError, KeyError, AttributeError, TypeError, ValueError):
             self.guard.finish(req, "invalid_schema")
             raise InvalidReply from None
-        self.guard.finish(req, "ok", tokens)
         reported = out.get("model") or out.get("modelVersion")
+        if contains_key(self.guard.cfg, content) or (
+            isinstance(reported, str) and contains_key(self.guard.cfg, reported)
+        ):
+            self.guard.finish(req, "private_response")
+            raise Blocked("Ответ содержит закрытые данные и не сохранён")
+        self.guard.finish(req, "ok", tokens)
         if not isinstance(reported, str) or not re.fullmatch(
             r"[a-zA-Z0-9._:/@+-]{1,160}", reported
         ):

@@ -7,6 +7,11 @@ from ..config import Settings
 from ..privacy import PRIVATE
 
 
+def contains_key(cfg: Settings, text: str) -> bool:
+    """Не допускаем перенос настроенных ключей в текст или метаданные модели."""
+    return any(len(value) >= 8 and value in text for value in cfg.keys.values())
+
+
 def request_matches(
     cfg: Settings, name: str, headers: dict[str, str], body: dict[str, Any]
 ) -> bool:
@@ -44,6 +49,7 @@ def request_matches(
         isinstance(text, str)
         and 1 <= len(text) <= (2048 if name == "cloudflare" else 24000)
         and not PRIVATE.search(text)
+        and not contains_key(cfg, text)
     )
 
 
