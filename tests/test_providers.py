@@ -74,3 +74,14 @@ def test_only_local_notes(db: Connection, tmp_path: Path) -> None:
         Router(db, Settings(tmp_path), httpx.MockTransport(mock)).ask("notes", "тема").text
         == "тезисы"
     )
+
+
+def test_budget_blocks_price_overrides(db: Connection, tmp_path: Path) -> None:
+    guard = BudgetGuard(db, configured(tmp_path))
+    for provider, body in (
+        ("openrouter", {"model": "openrouter/free"}),
+        ("groq", {"model": "other"}),
+    ):
+        with pytest.raises(Blocked):
+            guard.post(provider, "write", CATALOG[provider].url, {}, body)
+    assert db.execute("SELECT COUNT(*) FROM usage").fetchone()[0] == 0

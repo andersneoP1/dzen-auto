@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.webp binary
 *.woff2 binary
+dzen/web/static/*.min.js -diff -text
+dzen/web/static/OFL.txt -whitespace
+*.jpg binary

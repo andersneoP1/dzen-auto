@@ -1,0 +1,104 @@
+{% macro icon(name, size=20) -%}
+<svg class="icon" aria-hidden="true" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-{{name}}"/></svg>
+{%- endmacro %}
+{% macro logo() -%}
+<a class="brand" href="index.html" aria-label="Dzen Auto, главная"><img src="assets/mark.svg" width="38" height="38" alt="">Dzen Auto</a>
+{%- endmacro %}
+{% macro photo(obj, lazy=false) -%}
+<img src="{{obj.src}}" alt="{{obj.alt}}" width="{{obj.width}}" height="{{obj.height}}" {% if lazy %}loading="lazy"{% else %}fetchpriority="high"{% endif %}>
+{%- endmacro %}
+{% macro meta(p) -%}
+<div class="meta"><span class="category">{{p.category}}</span><span class="dot divider"></span><span class="format">{{p.format}}</span><span class="dot"></span><span>{{icon("time",16)}} {{p.minutes}} мин</span></div>
+{%- endmacro %}
+{% macro card(p, alternate=false) -%}
+<article class="card" data-category="{{p.category}}">
+  <a href="{{p.href}}">
+    <div class="frame">{{photo(p.detail if alternate else p.cover,true)}}</div>
+    {{meta(p)}}
+    <h3>{{p.title}} {{icon("up",22)}}</h3>
+    <time datetime="{{p.iso}}">{{p.date}}</time>
+  </a>
+</article>
+{%- endmacro %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}}</title>
+  <meta name="description" content="{{description}}">
+  {% if local %}<meta name="robots" content="noindex,nofollow">{% endif %}
+  <link rel="canonical" href="{{canonical}}">
+  <link rel="alternate" type="application/rss+xml" href="rss.xml" title="Dzen Auto">
+  <meta property="og:type" content="{{'article' if post else 'website'}}">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:site_name" content="{{brand}}">
+  <meta property="og:title" content="{{title}}">
+  <meta property="og:description" content="{{description}}">
+  <meta property="og:url" content="{{canonical}}">
+  <meta property="og:image" content="{{og_image}}">
+  <meta property="og:image:alt" content="{{(post or items[0]).cover.alt}}">
+  {% if post %}<meta property="article:published_time" content="{{post.iso}}">{% endif %}
+  <script type="application/ld+json">{{schema|tojson}}</script>
+  <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
+  <link rel="preload" href="assets/cyr.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/blog.css">
+  <script defer src="assets/gsap.min.js"></script>
+  <script defer src="assets/ScrollTrigger.min.js"></script>
+  <script defer src="assets/blog.js"></script>
+</head>
+<body id="top">
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-go" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></symbol>
+  <symbol id="i-find" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-rss" viewBox="0 0 24 24"><circle cx="5" cy="19" r="1.4" fill="currentColor"/><path d="M4 4c9 0 16 7 16 16M4 11a9 9 0 0 1 9 9" stroke-width="2.4"/></symbol>
+  <symbol id="i-time" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><path d="M12 6.5V12l3.5 2"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M2 8h20M2 16h20"/></symbol>
+</svg>
+<a href="#content" class="skip">К содержанию</a>
+<header class="wrap header">
+  {{logo()}}
+  <span class="tagline">Журнал об автоматизации<br>бизнеса</span>
+  <nav aria-label="Основное меню" class="navigation">
+    <a class="nav-link" href="{{'index.html' if post else ''}}#articles">Все статьи</a>
+    <button class="nav-link" data-open="about">О журнале</button>
+    <button class="square" aria-label="Поиск по журналу" data-open="search">{{icon("find",23)}}</button>
+    <a class="rss" href="rss.xml">{{icon("rss",17)}} RSS</a>
+    <button class="square mobile" data-open="menu" aria-label="Открыть меню">{{icon("menu",23)}}</button>
+  </nav>
+</header>
+<main id="content" class="wrap">
+{% block body %}{% endblock %}
+</main>
+<footer class="wrap footer">
+  {{logo()}}
+  <small>{% if demo %}Демонстрационный выпуск · {% endif %}Иллюстрации созданы с помощью ИИ</small>
+  <a href="rss.xml">{{icon("rss",17)}} RSS</a>
+  <a href="#top">Наверх <span class="top-arrow">{{icon("go",18)}}</span></a>
+</footer>
+<dialog id="menu" aria-label="Меню">
+  <button class="close square" aria-label="Закрыть меню">{{icon("close")}}</button>
+  <nav><a href="{{'index.html' if post else ''}}#articles">Все статьи</a><button data-open="about">О журнале</button><a href="rss.xml">RSS-лента</a></nav>
+</dialog>
+<dialog id="about" aria-labelledby="about-title">
+  <button class="close square" aria-label="Закрыть">{{icon("close")}}</button>
+  <h2 id="about-title">О журнале</h2>
+  <p>Dzen Auto помогает предпринимателям проверять, как устроена работа с клиентами. Разбираем путь заявки, запись на услуги и обмен данными между системами.</p>
+  <p>К каждой статье приложены источник и чек-лист для самостоятельной проверки.</p>
+  {% if demo %}<p class="muted">Перед вами локальная демонстрация с редакционными примерами и иллюстрациями ImageGen.</p>{% endif %}
+</dialog>
+<dialog id="search" aria-labelledby="search-title">
+  <button class="close square" aria-label="Закрыть поиск">{{icon("close")}}</button>
+  <h2 id="search-title">Поиск по журналу</h2>
+  <input type="search" placeholder="Например, CRM" aria-label="Тема или ключевое слово" autofocus>
+  <div class="results">
+    {% for p in items %}<a href="{{p.href}}" data-text="{{p.description}} {{p.format}} {{p.category}}">{{p.title}}{{icon("up",17)}}</a>{% endfor %}
+    <p hidden role="status">Ничего не найдено. Попробуйте другое слово.</p>
+  </div>
+</dialog>
+</body>
+</html>

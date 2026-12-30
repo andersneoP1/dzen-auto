@@ -117,6 +117,12 @@ class BudgetGuard:
                 or url != f"{spec.url}/{account}/ai/run/{spec.model}"
             ):
                 raise Blocked("Не подтверждён Workers AI")
+        elif name == "openrouter" and (
+            body.get("model") != spec.model
+            or body.get("provider", {}).get("max_price")
+            != {"prompt": 0, "completion": 0, "request": 0}
+        ):
+            raise Blocked("Для OpenRouter обязателен нулевой предел цены")
         elif url != spec.url or body.get("model", spec.model) != spec.model:
             raise Blocked("Неизвестный адрес")
         request = self.reserve(name, task)

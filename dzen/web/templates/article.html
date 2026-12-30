@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="crumb"><a href="index.html#articles"><span>{{icon("go",18)}}</span> Все статьи</a></div>
+<article>
+  <div class="hero story">
+    <div class="intro">
+      {{meta(post)}}
+      <h1>{{post.title}}</h1>
+      <p>{{post.description}}</p>
+      <time datetime="{{post.iso}}">{{post.date}}</time>
+    </div>
+    <div class="frame hero-art">{{photo(post.cover)}}</div>
+  </div>
+  <div class="reading">
+    <aside>
+      <nav aria-label="Содержание статьи">
+        <h2>В статье</h2>
+        {% for s in post.sections %}<a href="#part-{{loop.index}}">{{s.heading}}</a>{% endfor %}
+        <a class="download" href="{{post.slug}}.txt" download>{{icon("down",18)}} Скачать чек-лист</a>
+      </nav>
+    </aside>
+    <div class="copy">
+      {% for section in post.sections %}
+      <section id="part-{{loop.index}}">
+        <h2><span>{{'%02d'|format(loop.index)}}</span> {{section.heading}}</h2>
+        {% for step in section.steps %}<p>{{step}}</p>{% endfor %}
+      </section>
+      {% if loop.index==2 %}<div class="frame detail">{{photo(post.detail,true)}}</div>{% endif %}
+      {% endfor %}
+      <section class="sources">
+        <h2>Из документации</h2>
+        {% for ref in post.evidence %}
+        <blockquote>{{ref.quote}}</blockquote>
+        <a class="ref" rel="noopener noreferrer" target="_blank" href="{{ref.url}}">{{ref.host}} {{icon("up",17)}}</a>
+        {% endfor %}
+      </section>
+      <section class="next">
+        {% if post.contact %}
+          <h2>Обсудить автоматизацию</h2><p>{{post.cta}}</p>
+          <a class="primary" href="{{post.contact}}">Связаться {{icon("up")}}</a>
+        {% else %}
+          <h2>Проверьте свой процесс</h2>
+          <p>Сохраните шаги в текстовом файле и отмечайте выполненные пункты вместе с командой.</p>
+          <a class="primary" download href="{{post.slug}}.txt">Скачать чек-лист {{icon("down")}}</a>
+        {% endif %}
+      </section>
+    </div>
+  </div>
+</article>
+{% if related %}
+<section class="more" aria-label="Другие материалы">
+  <div class="row"><h2>Читайте также</h2></div>
+  <div class="cards pair">{% for p in related %}{{card(p)}}{% endfor %}</div>
+</section>
+{% endif %}
+{% endblock %}

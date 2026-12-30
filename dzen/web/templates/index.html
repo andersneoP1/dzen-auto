@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block body %}
+{% set lead = items[0] %}
+<section class="hero" aria-labelledby="lead">
+  <div class="intro">
+    {{meta(lead)}}
+    <h1 id="lead"><a href="{{lead.href}}">{{lead.title}}</a></h1>
+    <p>{{lead.description}}</p>
+    <a class="primary" href="{{lead.href}}">Читать статью {{icon("go",22)}}</a>
+  </div>
+  <a class="frame hero-art" href="{{lead.href}}" aria-label="{{lead.title}}" tabindex="-1">{{photo(lead.cover)}}</a>
+</section>
+<section id="articles" aria-labelledby="list-title" class="more">
+  <div class="row">
+    <h2 id="list-title">Все статьи<sup aria-live="polite">{{items|length}}</sup></h2>
+    <div class="tabs" role="group" aria-label="Фильтр по рубрике">
+      <button data-filter="" aria-pressed="true">Все</button>
+      {% for cat in categories %}<button data-filter="{{cat}}" aria-pressed="false">{{cat}}</button>{% endfor %}
+    </div>
+  </div>
+  <div class="cards">
+    {% for p in items[1:] %}{{card(p)}}{% endfor %}
+    {{card(lead,true)}}
+  </div>
+</section>
+{% endblock %}

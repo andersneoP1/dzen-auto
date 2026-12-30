@@ -16,7 +16,9 @@ def test_runtime() -> None:
 def test_local_readme_links() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     for link in re.findall(r"\]\(([^)#]+)\)", readme):
-        if not link.startswith("https://"):
+        if link.startswith("http://127.0.0.1:8765/"):
+            assert link.split(":8765/")[1] in ("", "rss.xml")
+        elif not link.startswith("https://"):
             assert (ROOT / link).is_file(), link
     assert readme.count("```mermaid") >= 3
 

@@ -7,6 +7,8 @@ import time
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
@@ -15,14 +17,19 @@ from .config import Settings, load
 from .db import backup, connect
 from .demo import SampleWriter, seed
 from .editorial import article, prepare
-from .providers import Router
+from .pipeline import demo, produce
+from .providers import Router, Unavailable
 from .quality import process
 from .queue import Blocked, enqueue, schedule, work
 from .research import collect, plan, scan
+from .site import build, owned, pages
 from .visuals import attach, concepts, files, illustrate
 
 
 def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any]) -> None:
+    if kind == "produce":
+        produce(db, cfg, data["slot"])
+        return
     if kind == "check":
         if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise Blocked("Ошибка БД")
@@ -32,7 +39,25 @@ def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any
 
 def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     cmd = args.command
-    if cmd == "visual":
+    if cmd == "articles":
+        for row in db.execute("""SELECT a.id,t.slot,t.title,a.state,a.revisions,a.quality,
+            count(m.id) AS images,case when a.state='accepted' and count(m.id)<2 then 'visual'
+            when a.state='accepted' then 'build' else null end AS next
+            FROM articles a JOIN topics t ON t.id=a.topic_id LEFT JOIN assets m ON m.article_id=a.id
+            GROUP BY a.id ORDER BY a.id DESC LIMIT 50"""):
+            print(json.dumps(dict(row), ensure_ascii=False))
+    elif cmd == "demo":
+        print(demo(db, cfg) / "index.html")
+    elif cmd == "build":
+        print(build(db, cfg) / "index.html")
+    elif cmd == "pages":
+        print(pages(db, cfg))
+    elif cmd == "preview":
+        handler = partial(SimpleHTTPRequestHandler, directory=str(owned(cfg)))
+        with ThreadingHTTPServer(("127.0.0.1", 8765), handler) as server:
+            print("http://127.0.0.1:8765/", flush=True)
+            server.serve_forever()
+    elif cmd == "visual":
         print(illustrate(db, cfg, args.id))
         print("Готово", len(files(db, cfg, args.id)), "из 2")
     elif cmd == "import-image":
@@ -136,6 +161,9 @@ def main() -> int:
         "serve",
     ):
         sub.add_parser(cmd)
+    sub.add_parser("demo")
+    for route in ("preview", "build", "pages", "articles"):
+        sub.add_parser(route).add_argument("--demo", action="store_true")
     visual = sub.add_parser("visual")
     visual.add_argument("id", type=int)
     visual.add_argument("--demo", action="store_true")
@@ -157,7 +185,11 @@ def main() -> int:
     sub.add_parser("retry").add_argument("id", type=int)
     args = parser.parse_args()
     try:
-        cfg = load(getattr(args, "demo", False))
+        cfg = load(args.command == "demo" or getattr(args, "demo", False))
+        if args.command == "backup":
+            uri = (cfg.home / "editor.sqlite3").as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                return run(args, cfg, db)
         with closing(connect(cfg.home)) as db:
             logging.basicConfig(
                 level=logging.INFO,
@@ -171,6 +203,8 @@ def main() -> int:
             return run(args, cfg, db)
     except KeyboardInterrupt:
         return 130
+    except Unavailable as exc:
+        print(str(exc) or "Внешний сервис временно недоступен", file=sys.stderr)
     except Blocked as exc:
         print(str(exc), file=sys.stderr)
     except Exception as exc:
