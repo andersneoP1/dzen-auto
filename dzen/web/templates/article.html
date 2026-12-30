@@ -23,9 +23,13 @@
       {% for section in post.sections %}
       <section id="part-{{loop.index}}">
         <h2><span>{{'%02d'|format(loop.index)}}</span> {{section.heading}}</h2>
+        {% if post.format == 'Чек-лист' %}
+        <ul>{% for step in section.steps %}<li>{{step}}</li>{% endfor %}</ul>
+        {% else %}
         {% for step in section.steps %}<p>{{step}}</p>{% endfor %}
+        {% endif %}
       </section>
-      {% if loop.index==2 %}<div class="frame detail">{{photo(post.detail,true)}}</div>{% endif %}
+      {% if section.detail %}<div class="frame detail">{{photo(post.detail,true)}}</div>{% endif %}
       {% endfor %}
       <section class="sources">
         <h2>Из документации</h2>
@@ -35,14 +39,8 @@
         {% endfor %}
       </section>
       <section class="next">
-        {% if post.contact %}
-          <h2>Обсудить автоматизацию</h2><p>{{post.cta}}</p>
-          <a class="primary" href="{{post.contact}}">Связаться {{icon("up")}}</a>
-        {% else %}
-          <h2>Проверьте свой процесс</h2>
-          <p>Сохраните шаги в текстовом файле и отмечайте выполненные пункты вместе с командой.</p>
-          <a class="primary" download href="{{post.slug}}.txt">Скачать чек-лист {{icon("down")}}</a>
-        {% endif %}
+        <h2>Обсудить автоматизацию</h2><p>{{post.cta}}</p>
+        <a class="primary" rel="noopener noreferrer" href="{{post.contact}}">{% if demo %}Пример ссылки{% else %}Связаться{% endif %} {{icon("up")}}</a>
       </section>
     </div>
   </div>

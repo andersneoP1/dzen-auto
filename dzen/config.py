@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 
+from .queue import Blocked
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -12,7 +14,6 @@ ROOT = Path(__file__).resolve().parents[1]
 class Settings:
     home: Path
     daily: int = 2
-    base_url: str = "http://127.0.0.1:8765"
     contact_url: str = ""
     feeds: tuple[str, ...] = ()
     confirmed: frozenset[str] = frozenset()
@@ -20,6 +21,33 @@ class Settings:
     demo: bool = False
     languagetool: bool = False
     cf_rights: bool = False
+    service_urls: dict[str, str] = field(default_factory=dict)
+
+
+SERVICES = {
+    "CRM": "crm",
+    "Онлайн-запись": "booking",
+    "Интеграции": "integration",
+    "Процессы": "process",
+}
+
+
+def service_url(cfg: Settings, category: str) -> str:
+    slug = SERVICES[category]
+    if cfg.demo:
+        return "https://example.org/" + slug
+    url = cfg.service_urls.get(category) or cfg.contact_url
+    parts = urlsplit(url)
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or "." not in parts.hostname
+        or parts.username is not None
+        or "\\" in url
+        or any(c.isspace() for c in url)
+    ):
+        raise Blocked("Укажите открытый HTTPS-адрес услуги или DA_CONTACT_URL")
+    return url
 
 
 def load(demo: bool = False) -> Settings:
@@ -38,32 +66,15 @@ def load(demo: bool = False) -> Settings:
     daily = int(value("DA_DAILY", "2"))
     if not home.is_relative_to(ROOT / "var") or daily not in (2, 3):
         raise ValueError("DA_HOME или DA_DAILY")
-    base = value("DA_BASE_URL", "http://127.0.0.1:8765").rstrip("/")
-    contact = value("DA_CONTACT_URL")
-    url = urlsplit(base)
-    if (
-        (url.scheme != "https" and base != "http://127.0.0.1:8765")
-        or not url.hostname
-        or url.username
-        or url.query
-        or url.fragment
-    ):
-        raise ValueError("DA_BASE_URL")
-    if contact and (
-        urlsplit(contact).scheme != "https"
-        or not urlsplit(contact).hostname
-        or urlsplit(contact).username
-    ):
-        raise ValueError("DA_CONTACT_URL")
     return Settings(
         home / "live",
         daily,
-        base,
-        contact,
+        value("DA_CONTACT_URL"),
         items("DA_FEEDS"),
         frozenset(items("DA_FREE_ONLY_CONFIRMED")),
         {name: value(name.upper() + "_API_KEY") for name in ("openrouter", "groq", "gemini")}
         | {"cloudflare": value("CF_API_TOKEN"), "account": value("CF_ACCOUNT_ID")},
         languagetool=value("DA_LANGUAGETOOL") == "1",
+        service_urls={c: value(f"DA_{slug.upper()}_URL") for c, slug in SERVICES.items()},
         cf_rights=value("DA_CF_RIGHTS_CONFIRMED") == "1",
     )

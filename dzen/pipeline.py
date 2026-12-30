@@ -1,4 +1,3 @@
-import logging
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
@@ -6,10 +5,10 @@ from sqlite3 import Connection
 from .config import Settings
 from .demo import SampleWriter, seed
 from .providers import Router, Unavailable
+from .publishing import export
 from .quality import process
 from .queue import Blocked
 from .research import scan
-from .site import build
 from .visuals import files, illustrate
 
 
@@ -26,7 +25,8 @@ def demo(db: Connection, cfg: Settings) -> Path:
         used.add(slot)
         aid = process(db, SampleWriter(), slot, demo=True)
         illustrate(db, cfg, aid)
-    return build(db, cfg)
+        export(db, cfg, aid)
+    return cfg.home / "articles"
 
 
 def produce(db: Connection, cfg: Settings, slot: str) -> None:
@@ -48,7 +48,6 @@ def produce(db: Connection, cfg: Settings, slot: str) -> None:
         raise Blocked("Нужно два бесплатных облачных провайдера")
     aid = process(db, writer, slot, lt=cfg.languagetool)
     illustrate(db, cfg, aid)
-    if len(files(db, cfg, aid)) == 2:
-        build(db, cfg)
-    else:
-        logging.info("article=%s awaiting_images", aid)
+    if len(files(db, cfg, aid)) != 2:
+        raise Blocked("Ожидание обеих иллюстраций")
+    export(db, cfg, aid)
