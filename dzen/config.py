@@ -18,6 +18,7 @@ class Settings:
     confirmed: frozenset[str] = frozenset()
     keys: dict[str, str] = field(default_factory=dict, repr=False)
     demo: bool = False
+    languagetool: bool = False
 
 
 def load(demo: bool = False) -> Settings:
@@ -62,4 +63,5 @@ def load(demo: bool = False) -> Settings:
         frozenset(items("DA_FREE_ONLY_CONFIRMED")),
         {name: value(name.upper() + "_API_KEY") for name in ("openrouter", "groq", "gemini")}
         | {"cloudflare": value("CF_API_TOKEN"), "account": value("CF_ACCOUNT_ID")},
+        languagetool=value("DA_LANGUAGETOOL") == "1",
     )

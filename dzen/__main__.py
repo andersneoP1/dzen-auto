@@ -14,6 +14,7 @@ from .db import backup, connect
 from .demo import SampleWriter, seed
 from .editorial import article, prepare
 from .providers import Router
+from .quality import process
 from .queue import Blocked, enqueue, schedule, work
 from .research import collect, plan, scan
 
@@ -28,7 +29,18 @@ def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any
 
 def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     cmd = args.command
-    if cmd == "draft":
+    if cmd == "quality":
+        if cfg.demo:
+            seed(db)
+        aid = process(
+            db,
+            SampleWriter() if cfg.demo else Router(db, cfg),
+            args.slot,
+            demo=cfg.demo,
+            lt=cfg.languagetool,
+        )
+        print(aid, "accepted")
+    elif cmd == "draft":
         if cfg.demo:
             seed(db)
         aid = prepare(db, SampleWriter() if cfg.demo else Router(db, cfg), args.slot, demo=cfg.demo)
@@ -105,6 +117,9 @@ def main() -> int:
         "serve",
     ):
         sub.add_parser(cmd)
+    quality = sub.add_parser("quality")
+    quality.add_argument("slot")
+    quality.add_argument("--demo", action="store_true")
     draft = sub.add_parser("draft")
     draft.add_argument("slot")
     draft.add_argument("--demo", action="store_true")
