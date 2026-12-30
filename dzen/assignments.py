@@ -1,4 +1,4 @@
-"""Пять редакционных заданий. Без демонстрационных данных и готовых текстов."""
+"""Закреплённые задания 007.2 и 013 без готовых текстов."""
 
 import json
 import re
@@ -107,6 +107,10 @@ def pin(db: Connection, cfg: Settings, item: Assignment, client: httpx.Client) -
                 "SELECT url, body FROM sources WHERE topic_id=? ORDER BY id", (row["id"],)
             )
         ]
+        if item in SERIES:
+            # В снимках 007.2 к теме могли добавить другие документы.
+            # Статья по-прежнему использует только закреплённые source_ids.
+            saved = saved[: len(item.sources)]
         if (row["title"], row["category"], saved) != (item.title, item.category, item.sources):
             raise Blocked("Проверьте закреплённые источники")
         return row["id"]

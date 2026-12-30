@@ -47,6 +47,13 @@ def test_locked_assignments(
             prompts.update(b.prompt for b in concepts(dict(row) | {"draft": "{}"}))
         assert len(visited) == 10 and len(set(visited)) == 10 and len(prompts) == 10
         with db:
+            db.execute(
+                """INSERT INTO sources(topic_id,url,title,body,priority)
+                   VALUES(1,'https://example.org/extra','Тест','Дополнение.',1)"""
+            )
+        assert pin(db, cfg, SERIES[0], client) == 1
+        assert sources(db, 1) == SERIES[0].sources and len(visited) == 10
+        with db:
             db.execute("UPDATE sources SET body='устарело' WHERE id=1")
         with pytest.raises(Blocked):
             pin(db, cfg, SERIES[0], client)
