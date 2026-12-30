@@ -3,13 +3,14 @@
 import re
 import time
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from sqlite3 import Connection
 from typing import Any, Protocol
 
 import httpx
 
 from .config import Settings
-from .queue import Blocked
+from .queue import Blocked, Deferred
 
 
 @dataclass(frozen=True)
@@ -54,8 +55,68 @@ class Writer(Protocol):
     def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply: ...
 
 
-class Unavailable(Exception):
+class Unavailable(Deferred):
     """Можно повторить после восстановления сервиса или квоты."""
+
+
+class InvalidReply(Unavailable):
+    """Ошибочный формат генерации допускает только ограниченные повторы."""
+
+    wait = False
+
+
+TEXT_PROVIDERS = ("openrouter", "gemini", "groq")
+TASKS = {"outline", "write", "review", "revise"}
+
+
+def free_route() -> dict[str, Any]:
+    return {"max_price": {"prompt": 0, "completion": 0, "request": 0}, "allow_fallbacks": False}
+
+
+def retry_delay(header: str, now: int) -> int:
+    if header.isdecimal() and len(header) < 10:
+        return max(60, int(header))
+    try:
+        retry = parsedate_to_datetime(header)
+        if retry.tzinfo:
+            return max(60, int(retry.timestamp()) - now)
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return 300
+
+
+def allowed(name: str, task: str, body: dict[str, Any]) -> bool:
+    """Закрытый перечень параметров исключает дополнительные модели и платные инструменты."""
+    if name == "cloudflare":
+        return (
+            task in ("cover", "detail") and set(body) == {"prompt", "steps"} and body["steps"] == 4
+        )
+    if name == "ollama":
+        return (
+            task == "notes"
+            and set(body) == {"model", "messages", "stream", "think", "options"}
+            and body["model"] == CATALOG[name].model
+        )
+    if task not in TASKS:
+        return False
+    if name == "gemini":
+        return set(body) == {"contents", "generationConfig"} and body["generationConfig"] == {
+            "maxOutputTokens": 4096,
+            "responseMimeType": "application/json",
+        }
+    if body.get("model") != CATALOG[name].model:
+        return False
+    if name == "openrouter":
+        return (
+            set(body) == {"model", "messages", "max_tokens", "provider"}
+            and body["provider"] == free_route()
+            and body["max_tokens"] == 4096
+        )
+    return (
+        name == "groq"
+        and set(body) == {"model", "messages", "max_completion_tokens"}
+        and body["max_completion_tokens"] == 4096
+    )
 
 
 class BudgetGuard:
@@ -64,11 +125,11 @@ class BudgetGuard:
         self.cfg = cfg
 
     def enabled(self, name: str) -> bool:
-        return (
-            not self.cfg.demo
-            and name in CATALOG
-            and (name == "ollama" or bool(self.cfg.keys.get(name) and name in self.cfg.confirmed))
-        )
+        if self.cfg.demo or name not in CATALOG:
+            return False
+        if name == "ollama":
+            return True
+        return name in self.cfg.confirmed and bool(self.cfg.keys.get(name, "").strip())
 
     def reserve(self, name: str, task: str) -> int:
         if not self.enabled(name):
@@ -77,13 +138,28 @@ class BudgetGuard:
         now = int(time.time())
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            day, minute, cooldown = self.db.execute(
-                """SELECT count(*),coalesce(sum(started>?),0),max(cooldown)
-                FROM usage WHERE provider=? AND started>?""",
-                (now - 60, name, now - 86400),
-            ).fetchone()
-            if day >= spec.daily or minute >= spec.minute or (cooldown or 0) > now:
-                raise Unavailable("Квота")
+            if self.db.execute(
+                "SELECT 1 FROM usage WHERE outcome='budget_violation' LIMIT 1"
+            ).fetchone():
+                raise Blocked("Расходы не подтверждены как нулевые. Сеть остановлена")
+            starts = [
+                row[0]
+                for row in self.db.execute(
+                    "SELECT started FROM usage WHERE provider=? AND started>? ORDER BY started DESC",
+                    (name, now - 86400),
+                )
+            ]
+            cooldown = (
+                self.db.execute(
+                    "SELECT max(cooldown) FROM usage WHERE provider=? AND cooldown>?", (name, now)
+                ).fetchone()[0]
+                or 0
+            )
+            for window, limit in ((60, spec.minute), (86400, spec.daily)):
+                if len(starts) >= limit:
+                    cooldown = max(cooldown, starts[limit - 1] + window)
+            if cooldown > now:
+                raise Unavailable("Квота или пауза провайдера", until=cooldown)
             row = self.db.execute(
                 "INSERT INTO usage(provider,model,task,started) VALUES(?,?,?,?) RETURNING id",
                 (name, spec.model, task, now),
@@ -109,6 +185,8 @@ class BudgetGuard:
         spec = CATALOG.get(name)
         if not spec:
             raise Blocked("Неизвестный провайдер")
+        if not allowed(name, task, body):
+            raise Blocked("Параметры запроса вне бесплатного маршрута")
         if name == "cloudflare":
             account = self.cfg.keys.get("account", "")
             if (
@@ -117,13 +195,7 @@ class BudgetGuard:
                 or url != f"{spec.url}/{account}/ai/run/{spec.model}"
             ):
                 raise Blocked("Не подтверждён Workers AI")
-        elif name == "openrouter" and (
-            body.get("model") != spec.model
-            or body.get("provider", {}).get("max_price")
-            != {"prompt": 0, "completion": 0, "request": 0}
-        ):
-            raise Blocked("Для OpenRouter обязателен нулевой предел цены")
-        elif url != spec.url or body.get("model", spec.model) != spec.model:
+        elif url != spec.url:
             raise Blocked("Неизвестный адрес")
         request = self.reserve(name, task)
         try:
@@ -135,13 +207,20 @@ class BudgetGuard:
                     raise ValueError
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
-            retry = exc.response.headers.get("retry-after", "")
-            seconds = int(retry) if retry.isdecimal() and len(retry) < 8 else 60
-            self.finish(request, str(code), pause=max(60, seconds) if code == 429 else 0)
-            raise Unavailable from None
+            if code not in (408, 425, 429) and code < 500:
+                self.finish(request, str(code))
+                raise Blocked(f"Проверьте доступ и бесплатный тариф ({code})") from None
+            now = int(time.time())
+            pause = retry_delay(exc.response.headers.get("retry-after", ""), now)
+            self.finish(request, str(code), pause=pause)
+            raise Unavailable("Временная ошибка провайдера", until=now + pause) from None
         except (httpx.HTTPError, ValueError):
-            self.finish(request, "invalid_response")
-            raise Unavailable from None
+            self.finish(request, "invalid_response", pause=300)
+            raise Unavailable("Нет ответа провайдера") from None
+        usage = result.get("usage")
+        if isinstance(usage, dict) and usage.get("cost") not in (None, 0, "0", "0.0"):
+            self.finish(request, "budget_violation")
+            raise Blocked("Провайдер сообщил о ненулевой стоимости. Запросы остановлены")
         return request, result
 
 
@@ -156,16 +235,20 @@ class Router:
             or not 1 <= len(prompt) <= 24000
         ):
             raise Blocked("Неизвестная задача или длина запроса")
-        route = ("ollama",) if task == "notes" else ("openrouter", "gemini", "groq")
+        route = ("ollama",) if task == "notes" else TEXT_PROVIDERS
         enabled = [n for n in route if n != exclude and self.guard.enabled(n)]
         if not enabled:
             raise Blocked("Нет разрешённого бесплатного провайдера для этой роли")
+        waits = []
         for name in enabled:
             try:
                 return self._call(name, task, prompt)
-            except Unavailable:
-                continue
-        raise Unavailable("Квота или ошибка сервиса")
+            except Unavailable as exc:
+                if exc.wait:
+                    waits.append(exc.retry_at(int(time.time())))
+        if waits:
+            raise Unavailable("Квота или ошибка сервиса", until=min(waits))
+        raise InvalidReply("Неверная структура ответа провайдеров")
 
     def _call(self, name: str, task: str, prompt: str) -> Reply:
         spec = CATALOG[name]
@@ -190,10 +273,7 @@ class Router:
             headers = {"Authorization": "Bearer " + key}
             body["max_completion_tokens" if name == "groq" else "max_tokens"] = 4096
             if name == "openrouter":
-                body["provider"] = {
-                    "max_price": {"prompt": 0, "completion": 0, "request": 0},
-                    "allow_fallbacks": False,
-                }
+                body["provider"] = free_route()
         req, out = self.guard.post(name, task, spec.url, headers, body, self.transport)
         try:
             if name == "gemini":
@@ -209,6 +289,6 @@ class Router:
                 raise ValueError
         except (IndexError, KeyError, AttributeError, TypeError, ValueError):
             self.guard.finish(req, "invalid_schema")
-            raise Unavailable from None
+            raise InvalidReply from None
         self.guard.finish(req, "ok", tokens)
         return Reply(content.strip(), name, out.get("model") or spec.model)

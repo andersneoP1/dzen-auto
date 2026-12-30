@@ -24,6 +24,8 @@ class Blocked(Exception):
 class Deferred(Exception):
     """Ожидание внешнего условия не расходует попытки обработки."""
 
+    wait = True
+
     def __init__(self, message: str = "", *, until: int = 0, delay: int = 300):
         super().__init__(message)
         self.until = until
@@ -119,7 +121,7 @@ def work(
     except Exception as exc:
         db.rollback()
         error = type(exc).__name__
-        if isinstance(exc, Deferred):
+        if isinstance(exc, Deferred) and exc.wait:
             state, due = "waiting", exc.retry_at(clock())
         else:
             state = (

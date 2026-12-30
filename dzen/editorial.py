@@ -3,7 +3,7 @@ from pathlib import Path
 from sqlite3 import Connection, Row
 from typing import Any
 
-from .providers import Reply, Unavailable, Writer
+from .providers import InvalidReply, Reply, Unavailable, Writer
 from .queue import Blocked
 from .research import take
 
@@ -28,7 +28,7 @@ def structured(reply: Reply) -> dict[str, Any]:
             return obj
     except ValueError:
         pass
-    raise Unavailable("Неверный формат ответа")
+    raise InvalidReply("Неверный формат ответа")
 
 
 def content(name: str) -> str:
@@ -147,7 +147,7 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
             or not all(isinstance(s, str) for s in outline["plan"])
             or len(encode(outline)) > 2200
         ):
-            raise Unavailable("Нет структуры")
+            raise InvalidReply("Нет структуры")
         with db:
             db.execute(
                 "UPDATE articles SET state='outlined',outline=? WHERE id=?",
@@ -163,7 +163,7 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
         response = writer.ask(task, prompt(task, ctx))
         draft = structured(response)
         if not valid_draft(draft) or len(encode(draft)) > 7500:
-            raise Unavailable("Структура статьи")
+            raise InvalidReply("Структура статьи")
         with db:
             db.execute(
                 """UPDATE articles SET state='draft',draft=?,author=?,model=?,reviewer=NULL,review=NULL
@@ -183,7 +183,7 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
         isinstance(obj.get(k), list) and all(isinstance(v, str) for v in obj[k])
         for k in ("issues", "unsupported")
     ):
-        raise Unavailable("Неполная рецензия")
+        raise InvalidReply("Неполная рецензия")
     with db:
         db.execute(
             "UPDATE articles SET state='reviewed',reviewer=?,review=? WHERE id=?",

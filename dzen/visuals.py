@@ -13,7 +13,7 @@ import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .config import Settings
-from .providers import CATALOG, BudgetGuard, Unavailable
+from .providers import CATALOG, BudgetGuard, InvalidReply
 from .quality import verified
 from .queue import Blocked
 
@@ -128,7 +128,7 @@ def cloud(
         data = base64.b64decode(result["result"]["image"], validate=True)
     except (ValueError, TypeError, KeyError):
         guard.finish(req, "invalid_schema")
-        raise Unavailable from None
+        raise InvalidReply from None
     guard.finish(req, "ok")
     return data
 

@@ -85,3 +85,82 @@ def test_budget_blocks_price_overrides(db: Connection, tmp_path: Path) -> None:
         with pytest.raises(Blocked):
             guard.post(provider, "write", CATALOG[provider].url, {}, body)
     assert db.execute("SELECT COUNT(*) FROM usage").fetchone()[0] == 0
+
+
+def test_quota_time_and_recovery(
+    db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dzen.queue import enqueue, work
+
+    clock = [100000]
+    monkeypatch.setattr("dzen.providers.time.time", lambda: clock[0])
+    cfg = Settings(tmp_path, keys={"groq": "test"}, confirmed=frozenset({"groq"}))
+    calls = []
+
+    def mock(req: httpx.Request) -> httpx.Response:
+        calls.append(req.url.host)
+        if len(calls) == 1:
+            return httpx.Response(503, headers={"retry-after": "7200"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "готово"}}]})
+
+    router = Router(db, cfg, httpx.MockTransport(mock))
+    enqueue(db, "service", "once", {})
+
+    def handle(*args: object) -> None:
+        router.ask("write", "запрос")
+
+    assert work(db, handle) == "waiting"
+    assert tuple(db.execute("SELECT due,attempts FROM jobs").fetchone()) == (107200, 0)
+    clock[0] += 7199
+    assert work(db, handle) is None
+    with pytest.raises(Unavailable) as error:
+        router.ask("write", "запрос")
+    assert error.value.until == 107200
+    clock[0] += 1
+    assert work(db, handle) == "done" and len(calls) == 2
+
+
+def test_daily_reset_is_not_a_minute(
+    db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 200000
+    monkeypatch.setattr("dzen.providers.time.time", lambda: now)
+    with db:
+        db.executemany(
+            "INSERT INTO usage(provider,model,task,started) VALUES('groq','x','write',?)",
+            [(now - 3600 + i,) for i in range(CATALOG["groq"].daily)],
+        )
+    with pytest.raises(Unavailable) as error:
+        BudgetGuard(db, configured(tmp_path)).reserve("groq", "write")
+    assert error.value.until == now - 3600 + 86400
+
+
+def test_bad_routing_and_nonzero_cost_stop(db: Connection, tmp_path: Path) -> None:
+    from dzen.providers import free_route
+
+    cfg = configured(tmp_path)
+    guard = BudgetGuard(db, cfg)
+    body = {
+        "model": "openrouter/free",
+        "max_tokens": 4096,
+        "messages": [],
+        "provider": free_route(),
+    }
+    for override in (
+        {"models": ["paid"]},
+        {"plugins": [{"id": "web"}]},
+        {"provider": free_route() | {"allow_fallbacks": True}},
+    ):
+        with pytest.raises(Blocked):
+            guard.post("openrouter", "write", CATALOG["openrouter"].url, {}, body | override)
+    with pytest.raises(Blocked):
+        guard.post("openrouter", "write", "https://example.org", {}, body)
+
+    def mock(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"usage": {"cost": 0.001}})
+
+    with pytest.raises(Blocked):
+        Router(db, cfg, httpx.MockTransport(mock)).ask("write", "текст")
+    with pytest.raises(Blocked):
+        BudgetGuard(db, cfg).reserve("groq", "write")
+    assert db.execute("SELECT count(*) FROM usage").fetchone()[0] == 1
