@@ -1,10 +1,10 @@
 # Dzen Auto
 
-[![Проверка](https://github.com/andersneoP1/dzen-auto/actions/workflows/check.yml/badge.svg?branch=integration%2Ftask-011)](https://github.com/andersneoP1/dzen-auto/actions/workflows/check.yml?query=branch%3Aintegration%2Ftask-011)
+[![Проверка](https://github.com/andersneoP1/dzen-auto/actions/workflows/check.yml/badge.svg?branch=feature%2Feditorial-013)](https://github.com/andersneoP1/dzen-auto/actions/workflows/check.yml?query=branch%3Afeature%2Feditorial-013)
 
 Dzen Auto готовит русскоязычные статьи для Дзена о CRM, онлайн-записи, интеграциях и автоматизации процессов. Из открытых источников программа собирает проверяемый комплект для автора. В него входят текст, ссылки и цитаты, две облачные иллюстрации и переход на существующую страницу услуги с UTM. Проверки качества и история решений доступны отдельно.
 
-**TASK-011 · кандидат для независимого ревью.** Ветка `integration/task-011` объединяет редакционное ядро 007.2 с автоматизацией 010.1-dev. [Отчёт интеграции](docs/INTEGRATION_REPORT.md) · [План объединения](docs/INTEGRATION_PLAN.md) · [История версий](CHANGELOG.md)
+**TASK-013 · редакция экспертного блога.** Ветка `feature/editorial-013` основана на [кандидате интеграции 011](docs/INTEGRATION_REPORT.md). Планировщик меняет ход повествования, проверяет повтор композиций, различает условную стоимость труда и обещание экономии. Рецензент оценивает решение с позиции владельца бизнеса. [Голос бренда](docs/brand-voice.md) · [Редакционная политика](docs/editorial.md) · [Контрольный выпуск](docs/editorial-013.md) · [История версий](CHANGELOG.md)
 
 > Программа сама ведёт подготовку до авторского согласования, если доступны источники, модели и квоты. Владелец проверяет факты, вносит собственный вклад, согласует версию и переносит её в Студию. В Дзен приложение ничего не отправляет. [Основания и ограничения](docs/DZEN_PUBLISHING.md)
 
@@ -15,7 +15,7 @@ Dzen Auto готовит русскоязычные статьи для Дзен
 Для Windows нужны Git и Python 3.13 с Python Launcher (`py`) и Tcl/Tk. Установщик загружает зависимости в `.venv` внутри проекта. Для новой установки в PowerShell выполните
 
 ```powershell
-git clone --branch integration/task-011 https://github.com/andersneoP1/dzen-auto.git
+git clone --branch feature/editorial-013 https://github.com/andersneoP1/dzen-auto.git
 Set-Location dzen-auto
 .\first_start.bat
 ```
@@ -57,6 +57,12 @@ Set-Location dzen-auto
 [setup_keys.bat](setup_keys.bat) запускает специализированный мастер. **После его завершения автоматически начинаются сравнение моделей и работа над пятью закреплёнными темами.** Они используют общие квоты. Для обычной настройки служит `first_start.bat`. Перед запуском серии остановите фоновый процесс.
 
 [Инструкция серии](docs/series.md) описывает выбор аккаунтов, проверку обеих иллюстраций, локальный отчёт и разрешённый состав `review-007.2.zip`. `python -m dzen.series --report-only --open` пересобирает просмотр без сети. `PARTIAL` означает незавершённую работу, `REVIEW` — готовность к вычитке. Перенос статьи серии в рабочую очередь требует явного решения владельца.
+
+### Контрольная вычитка 013
+
+Реальный прогон отделён от очереди и демо. Нужны уже подтверждённые в мастере бесплатные аккаунты. На копии этой ветки выполните `python -m dzen.trial013 --owner-root .`. Для другой папки конфигурации замените точку путём к прежней установке. Дождитесь окончания других обработчиков. Программа читает историю квот без миграции рабочей БД и сохраняет свои попытки отдельно. Ключи в каталог проверки не копируются.
+
+Откройте `var/task-013/review-013/index.html`. Рядом находится `review-013.zip` с текстами, исходными документами в выдержках, проверками, перечнем обращений и доступными изображениями. Для пересборки без запросов добавьте `--report-only`. При PARTIAL можно изучить черновики без допуска и причины остановки. Статус REVIEW оставляет окончательное решение за автором. [Как интерпретировать сравнение с 007.2](docs/editorial-013.md).
 
 ## Возможности
 
@@ -244,7 +250,7 @@ python -m dzen benchmark
 
 Проверка схем использует полную историю и теги `checkpoint-007.1`, `checkpoint-007.2` и `checkpoint-010.1-dev`. Команда `benchmark` без `--run` печатает план с нулём запросов. Симуляции выполняются на временных базах с подставными транспортами.
 
-[Итоги TASK-011](docs/INTEGRATION_REPORT.md) · [Историческая проверка 010.1](docs/FINAL_VALIDATION.md) · [Проверка 007.1](docs/validation.md) · [GitHub Actions](https://github.com/andersneoP1/dzen-auto/actions/workflows/check.yml?query=branch%3Aintegration%2Ftask-011)
+[Итоги TASK-011](docs/INTEGRATION_REPORT.md) · [Историческая проверка 010.1](docs/FINAL_VALIDATION.md) · [Проверка 007.1](docs/validation.md) · [GitHub Actions](https://github.com/andersneoP1/dzen-auto/actions/workflows/check.yml?query=branch%3Afeature%2Feditorial-013)
 
 ## Дорожная карта
 
@@ -259,5 +265,6 @@ python -m dzen benchmark
 | 010 | [Аналитика](docs/ANALYTICS.md), восстановление и управление процессом на Windows |
 | 010.1 | [Комплексная проверка](docs/FINAL_VALIDATION.md), 30 виртуальных суток, сверка схем и исправления по итогам ревью |
 | 011 | [Интеграция и стабилизация](docs/INTEGRATION_REPORT.md), общий мастер Windows, два календаря и повторные проверки |
+| 013 | [Редакционный движок и контрольная вычитка](docs/editorial-013.md), отдельная ветка до независимого ревью |
 
 [Журнал изменений](CHANGELOG.md) · [Правила разработки](AGENTS.md) · [Обновление и восстановление](docs/operations.md)
