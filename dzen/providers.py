@@ -2,8 +2,10 @@
 
 import base64
 import re
+import sqlite3
 import time
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from sqlite3 import Connection
@@ -79,7 +81,7 @@ TASKS = {"outline", "write", "review", "revise", "probe"}
 # Выпуск из пяти материалов. При 1024×1024 и четырёх шагах FLUX.1 schnell
 # расчёт для 16 кадров составляет 921,6 нейрона из 10 000 на Workers Free.
 SERIES_CF_ATTEMPTS = 16
-REVIEW_TOKENS = 8192
+STRUCTURED_TOKENS = 8192
 INSPECTION_SCHEMA = {
     "type": "object",
     "properties": {"matched": {"type": "boolean"}, "artifacts": {"type": "boolean"}},
@@ -96,11 +98,61 @@ REVIEW_FORMAT = {
             "properties": {
                 "unsupported": {"type": "array", "items": {"type": "string"}},
                 "issues": {"type": "array", "items": {"type": "string"}},
+                "judgments": {"type": "array", "items": {"type": "integer"}},
+                "owner": {
+                    "type": "object",
+                    "properties": {k: {"type": "string"} for k in ("decision", "stakes", "limit")},
+                    "required": ["decision", "stakes", "limit"],
+                    "additionalProperties": False,
+                },
                 "approved": {"type": "boolean"},
             },
-            "required": ["unsupported", "issues", "approved"],
+            "required": ["unsupported", "issues", "judgments", "owner", "approved"],
             "additionalProperties": False,
         },
+    },
+}
+
+
+def schema_object(fields: dict) -> dict:
+    return {
+        "type": "object",
+        "properties": fields,
+        "required": list(fields),
+        "additionalProperties": False,
+    }
+
+
+DRAFT_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "editorial_draft",
+        "strict": True,
+        "schema": schema_object(
+            {
+                "title": {"type": "string"},
+                "description": {"type": "string"},
+                "sections": {
+                    "type": "array",
+                    "items": schema_object(
+                        {
+                            "heading": {"type": "string"},
+                            "steps": {"type": "array", "items": {"type": "string"}},
+                        }
+                    ),
+                },
+                "cta": {"type": "string"},
+                "evidence": {
+                    "type": "array",
+                    "items": schema_object(
+                        {
+                            "url": {"type": "string"},
+                            "quote": {"type": "string"},
+                        }
+                    ),
+                },
+            }
+        ),
     },
 }
 
@@ -164,8 +216,8 @@ def allowed(name: str, task: str, body: dict[str, Any]) -> bool:
         fields = {"model", "messages", "max_tokens", "provider"}
         if "response_format" in body:
             if (
-                task != "review"
-                or body["response_format"] != REVIEW_FORMAT
+                task not in ("write", "revise", "review")
+                or body["response_format"] != (REVIEW_FORMAT if task == "review" else DRAFT_FORMAT)
                 or body.get("reasoning") != {"effort": "low"}
             ):
                 return False
@@ -173,7 +225,7 @@ def allowed(name: str, task: str, body: dict[str, Any]) -> bool:
         return (
             set(body) == fields
             and body["provider"] == free_route()
-            and body["max_tokens"] == (REVIEW_TOKENS if "response_format" in body else 4096)
+            and body["max_tokens"] == (STRUCTURED_TOKENS if "response_format" in body else 4096)
         )
     fields = {"model", "messages", "max_completion_tokens"}
     if "response_format" in body:
@@ -255,11 +307,47 @@ class BudgetGuard:
             return False
         return name in self.cfg.confirmed and bool(self.cfg.keys.get(name, "").strip())
 
+    def _prior_usage(self, name: str, now: int) -> tuple[list[int], int]:
+        """При изолированной проверке не обнуляем скользящие лимиты установки."""
+        path = self.cfg.quota_history
+        if not path:
+            return [], 0
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                db.execute("BEGIN")
+                if db.execute("SELECT 1 FROM usage WHERE outcome='budget_violation'").fetchone():
+                    raise Blocked("История установки содержит блокировку бюджета")
+                if (
+                    db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='control'"
+                    ).fetchone()
+                    and db.execute(
+                        """SELECT 1 FROM control WHERE mode='emergency'
+                    OR EXISTS (SELECT 1 FROM json_each(control.disabled) WHERE value=?)""",
+                        (name,),
+                    ).fetchone()
+                ):
+                    raise Blocked("Маршрут выключен владельцем")
+                starts = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT started FROM usage WHERE provider=? AND started>?",
+                        (name, now - 86400),
+                    )
+                ]
+                pause = db.execute(
+                    "SELECT coalesce(max(cooldown),0) FROM usage WHERE provider=?", (name,)
+                ).fetchone()[0]
+                return starts, pause
+        except sqlite3.Error:
+            raise Blocked("Не удалось сверить общий расход квот") from None
+
     def reserve(self, name: str, task: str, *, mock: bool = False) -> int:
         if not self.enabled(name):
             raise Blocked("Провайдер выключен")
         spec = CATALOG[name]
         now = int(time.time())
+        previous, pause = self._prior_usage(name, now)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             if not self.enabled(name):
@@ -281,6 +369,8 @@ class BudgetGuard:
                 ).fetchone()[0]
                 or 0
             )
+            starts = sorted(starts + previous, reverse=True)
+            cooldown = max(cooldown, pause)
             daily = spec.daily
             if (
                 name == "cloudflare"
@@ -596,9 +686,11 @@ class Router:
             body["max_completion_tokens" if name == "groq" else "max_tokens"] = 4096
             if name == "openrouter":
                 body["provider"] = free_route()
-                if editorial_review:
-                    body["max_tokens"] = REVIEW_TOKENS
-                    body["response_format"] = REVIEW_FORMAT
+                if editorial_review or (
+                    task in ("write", "revise") and validate and not self.guard.benchmark
+                ):
+                    body["max_tokens"] = STRUCTURED_TOKENS
+                    body["response_format"] = REVIEW_FORMAT if editorial_review else DRAFT_FORMAT
                     body["reasoning"] = {"effort": "low"}
             elif name == "groq" and task != "probe" and "json" in prompt.lower():
                 body.update(response_format={"type": "json_object"}, reasoning_effort="low")

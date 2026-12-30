@@ -43,6 +43,7 @@ class Settings:
     telegram_enabled: bool = True
     publication_daily: int = 2
     publication_interval: int = MIN_INTERVAL
+    quota_history: Path | None = None
 
     def __post_init__(self) -> None:
         if self.inspect_visuals and not self.ollama:

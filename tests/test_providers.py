@@ -88,6 +88,8 @@ def test_review_format_does_not_change_experiment_or_price(db: Connection, tmp_p
     assert schema["strict"] and schema["schema"]["required"] == [
         "unsupported",
         "issues",
+        "judgments",
+        "owner",
         "approved",
     ]
     schema["schema"]["required"].remove("issues")
