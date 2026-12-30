@@ -98,18 +98,60 @@ def identity(base: PreparedArticle, source: Row, refs: list[dict]) -> str:
     ).hexdigest()
 
 
-def independent(author: str, model: str, reviewer: str, other: str, demo: bool) -> bool:
-    def canonical(name: str) -> str:
-        return name.casefold().removesuffix(":free").split("/")[-1]
+def named_model(name: str | None) -> str:
+    """У бесплатного агрегатора может быть известно только имя маршрута."""
+    model = (name or "").strip().casefold().removesuffix(":free").split("/")[-1]
+    return "" if model in {"free", "auto", "unknown"} else model
 
-    return bool(
-        author
-        and model
-        and reviewer
-        and other
-        and author != reviewer
-        and (demo or canonical(model) != canonical(other))
+
+def independent(author: str, model: str, reviewer: str, other: str, demo: bool) -> bool:
+    if (
+        not author
+        or not reviewer
+        or not model
+        or not other
+        or author.casefold() == reviewer.casefold()
+    ):
+        return False
+    if demo:
+        return True
+    return (
+        author in TEXT_PROVIDERS
+        and reviewer in TEXT_PROVIDERS
+        and bool(named_model(model))
+        and bool(named_model(other))
+        and named_model(model) != named_model(other)
     )
+
+
+def clean_review(obj: dict) -> bool:
+    return obj.get("approved") is True and obj.get("issues") == [] and obj.get("unsupported") == []
+
+
+def verify_review(db: Connection, row: Row) -> None:
+    """Повторно проверяем последнее решение и фактическую пару перед допуском и передачей."""
+    aid = row["article_id"]
+    last = db.execute(
+        """SELECT provider,model,report FROM edition_reviews
+                     WHERE article_id=? AND version=? ORDER BY id DESC LIMIT 1""",
+        (aid, row["version"]),
+    ).fetchone()
+    if last:
+        details = json.loads(last["report"])
+        verdict = details.get("review") or {}
+        reviewer, other = last["provider"], last["model"]
+        if details.get("approved") is not True or details.get("errors") != []:
+            raise Blocked("Проверка этой версии не пройдена")
+    elif row["version"] == 1:
+        source = article(db, aid)
+        reviewer, other = source["reviewer"], source["reviewer_model"]
+        verdict = json.loads(source["review"] or "{}")
+    else:
+        raise Blocked("Для этой версии не найдена рецензия")
+    if not clean_review(verdict) or not independent(
+        row["writer"], row["writer_model"], reviewer, other, bool(row["demo"])
+    ):
+        raise Blocked("Нужна рецензия другой подтверждённой модели и провайдера")
 
 
 def store_version(
@@ -148,18 +190,13 @@ def prepare(db: Connection, cfg: Settings, aid: int, *, at: int | None = None) -
     origin = identity(base, source, refs)
     now = seconds(at)
     review = json.loads(source["review"] or "{}")
-    checked = (
-        independent(
-            source["author"],
-            source["model"],
-            source["reviewer"],
-            source["reviewer_model"],
-            cfg.demo,
-        )
-        and review.get("approved") is True
-        and review.get("issues") == []
-        and review.get("unsupported") == []
-    )
+    checked = independent(
+        source["author"],
+        source["model"],
+        source["reviewer"],
+        source["reviewer_model"],
+        cfg.demo,
+    ) and clean_review(review)
     with db:
         inserted = db.execute(
             """INSERT INTO publications(article_id,pub_key,demo,base_hash,state,updated)
@@ -168,7 +205,14 @@ def prepare(db: Connection, cfg: Settings, aid: int, *, at: int | None = None) -
         ).rowcount
         if inserted:
             store_version(
-                db, base, 1, source["draft"], "Редакция", now, source["author"], source["model"]
+                db,
+                base,
+                1,
+                source["draft"],
+                "Редакция",
+                now,
+                source["author"] or "",
+                source["model"] or "",
             )
             event(db, aid)
         row = get(db, aid)
@@ -242,7 +286,7 @@ def edit_draft(
         not row["rewrite_note"]
         or cfg.demo
         or rewrite.provider not in TEXT_PROVIDERS
-        or not rewrite.model
+        or not named_model(rewrite.model)
         or draft != structured(rewrite)
     ):
         raise Blocked("Нет задания или подтверждённого маршрута редактуры")
@@ -296,6 +340,10 @@ def edit_draft(
 def request_review(db: Connection, aid: int, expected: int, *, at: int | None = None) -> Row:
     row = get(db, aid)
     expect(row, expected, REVIEWABLE)
+    if not row["demo"] and (
+        row["writer"] not in TEXT_PROVIDERS or not named_model(row["writer_model"])
+    ):
+        raise Blocked("Не установлена модель автора. Запросите доработку с известной моделью")
     with db:
         return transition(db, row, "review", seconds(at))
 
@@ -468,6 +516,8 @@ def decide(
     row = get(db, aid)
     expect(row, expected, {"reviewed"} if approve else EDITABLE | {"review"})
     note = clean_input(reason, 500, 12 if approve else 3)
+    if approve:
+        verify_review(db, row)
     current = package(db, cfg, row) if approve else None
     with db:
         return transition(

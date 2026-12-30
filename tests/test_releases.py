@@ -284,6 +284,12 @@ def test_manual_verification_and_url_uniqueness(db: Connection, tmp_path: Path) 
 
 
 def test_reviewer_different_model_and_frozen_target(db: Connection, tmp_path: Path) -> None:
+    for model in ("openrouter/free", "OPENROUTER/auto", "unknown", "vendor/mock-writer:free"):
+        assert not ed.independent("groq", "mock-writer", "openrouter", model, False)
+        assert not ed.independent("openrouter", model, "groq", "mock-writer", False)
+    assert not ed.independent("Groq", "first", "groq", "second", False)
+    assert not ed.independent("sample", "first", "gemini", "second", False)
+    assert ed.independent("openrouter", "company/actual:free", "groq", "other", False)
     cfg = fixture_live(db, tmp_path)
     row = ed.prepare(db, cfg, 1)
     new = replace(cfg, contact_url="https://example.org/new")
@@ -462,3 +468,18 @@ def test_emergency_covers_cli_and_manual_handoff(db: Connection, ready: Settings
         run(argparse.Namespace(command="work"), ready, db)
     assert not db.execute("SELECT 1 FROM test_receipts").fetchone()
     assert not (ready.home / "handoff").exists()
+
+
+def test_alias_route_does_not_authorize_an_old_version(db: Connection, tmp_path: Path) -> None:
+    cfg = fixture_live(db, tmp_path)
+    row = ed.prepare(db, cfg, 1)
+    # Имитируем чтение версии, у которой сохранился только псевдоним бесплатного маршрута.
+    with db:
+        db.execute("""UPDATE editions SET writer='openrouter',writer_model='openrouter/free'
+                 WHERE article_id=1 AND version=1""")
+    with pytest.raises(Blocked, match="модели"):
+        ed.decide(db, cfg, 1, row["revision"], True, NOTE)
+    with pytest.raises(Blocked, match="модель"):
+        ed.request_review(db, 1, row["revision"])
+    assert ed.get(db, 1)["revision"] == row["revision"]
+    assert not db.execute("SELECT 1 FROM usage").fetchone()

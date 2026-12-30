@@ -89,3 +89,25 @@ def test_secret_echo_cannot_reach_another_model(db: Connection, tmp_path: Path) 
     assert len(calls) == 1 and fake not in str(exc.value)
     assert db.execute("SELECT outcome FROM usage").fetchone()[0] == "private_response"
     assert not any(fake in statement for statement in db.iterdump())
+
+
+@pytest.mark.parametrize("tokens", [-1, True, "42", 10**20])
+def test_bad_token_count_is_logged_without_overflow(
+    db: Connection, tmp_path: Path, tokens: object
+) -> None:
+    from dzen.providers import InvalidReply
+
+    cfg = Settings(tmp_path, keys={"groq": "fixture"}, confirmed=frozenset({"groq"}))
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "usage": {"total_tokens": tokens},
+                "choices": [{"message": {"content": "Пример"}}],
+            },
+        )
+
+    with pytest.raises(InvalidReply):
+        Router(db, cfg, httpx.MockTransport(reply)).ask("write", "текст")
+    assert tuple(db.execute("SELECT outcome,tokens FROM usage").fetchone()) == ("invalid_schema", 0)

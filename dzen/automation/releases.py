@@ -9,7 +9,7 @@ from ..config import Settings
 from ..publishing import Publisher, Receipt
 from ..queue import MOSCOW, Blocked
 from .adapters import ManualPublisher, TestPublisher, bundle
-from .editions import expect, get, package, seconds, transition
+from .editions import expect, get, package, seconds, transition, verify_review
 from .settings import control
 
 PENDING = {"handoff", "scheduled", "studio_draft", "processing"}
@@ -69,6 +69,7 @@ def validate_time(db: Connection, cfg: Settings, aid: int, moment: int, now: int
 
 
 def check_approval(db: Connection, cfg: Settings, row: Row) -> None:
+    verify_review(db, row)
     if not row["author_note"] or package(db, cfg, row).fingerprint != row["approved_hash"]:
         raise Blocked("Нужно согласование именно этой версии")
 

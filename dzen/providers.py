@@ -308,14 +308,21 @@ class Router:
             else:
                 content = out["choices"][0]["message"]["content"]
                 tokens = out.get("usage", {}).get("total_tokens", 0)
-            if not isinstance(content, str) or not content.strip() or not isinstance(tokens, int):
+            if (
+                not isinstance(content, str)
+                or not content.strip()
+                or type(tokens) is not int
+                or not 0 <= tokens <= 10_000_000
+            ):
                 raise ValueError
         except (IndexError, KeyError, AttributeError, TypeError, ValueError):
             self.guard.finish(req, "invalid_schema")
             raise InvalidReply from None
         reported = out.get("model") or out.get("modelVersion")
-        if contains_key(self.guard.cfg, content) or (
-            isinstance(reported, str) and contains_key(self.guard.cfg, reported)
+        if (
+            PRIVATE.search(content)
+            or contains_key(self.guard.cfg, content)
+            or (isinstance(reported, str) and contains_key(self.guard.cfg, reported))
         ):
             self.guard.finish(req, "private_response")
             raise Blocked("Ответ содержит закрытые данные и не сохранён")
