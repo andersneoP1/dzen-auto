@@ -237,15 +237,24 @@ def snapshot(
             0,
             "Внешние авторские черновики показаны отдельно от результатов API. Для них нет независимого допуска.",
         )
-    if not any(guard.enabled(n) for n in TEXT_PROVIDERS):
+    enabled = {n for n in TEXT_PROVIDERS if guard.enabled(n)}
+    if not enabled:
         reasons.append(
             "Нет подтверждённых облачных текстовых маршрутов. Сравнение ожидает настройки."
         )
+    pending = enabled - {r["provider"] for r in summary if r["complete"]}
+    if pending:
+        reasons.append("Не завершено сравнение для " + ", ".join(sorted(pending)) + ".")
+    if db.execute("SELECT 1 FROM usage WHERE outcome='budget_violation' LIMIT 1").fetchone():
+        if not any("Budget Guard" in message for message in reasons):
+            reasons.append("Budget Guard остановил запросы. Проверьте стоимость и аккаунт.")
     complete = (
         counts["accepted"] == 5
         and counts["images"] == 10
+        and all(p["audit"]["quotes_matched"] == len(p["refs"]) for p in posts)
         and all(img["scene_ok"] for post in posts for img in post["images"].values())
         and order
+        and not retry
         and not reasons
         and not any(p["audit"]["errors"] for p in posts)
     )

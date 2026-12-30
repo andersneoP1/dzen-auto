@@ -111,6 +111,21 @@ def test_quota_wait_and_reopen(
     assert calls == ["api.groq.com"]
     assert db.execute("SELECT count(*) FROM usage").fetchone()[0] == 1
     assert db.execute("SELECT count(*) FROM trials").fetchone()[0] == 1
+    result = json.loads((index.parent / "report.json").read_text(encoding="utf-8"))
+    assert result["status"] == "PARTIAL" and result["retry"]
+    assert "Не завершено сравнение для groq." in result["reasons"]
+
+
+def test_offline_report_respects_global_budget_stop(db: Connection, pinned: Settings) -> None:
+    with db:
+        db.execute(
+            """INSERT INTO usage(provider,model,task,started,outcome)
+               VALUES('openrouter','test','write',1,'budget_violation')"""
+        )
+    index = build(db, pinned, reasons=[])
+    result = json.loads((index.parent / "report.json").read_text(encoding="utf-8"))
+    assert result["status"] == "PARTIAL"
+    assert any("Budget Guard" in r for r in result["reasons"])
 
 
 def test_observations_require_matching_measurements(pinned: Settings) -> None:
