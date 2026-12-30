@@ -197,7 +197,7 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
     if cmd == "stop":
         setting(db, base, control(db)["revision"], "mode", "emergency")
         return ui.power(db)
-    if cmd in ("daily", "reports", "mode", "provider"):
+    if cmd in ("daily", "reports", "mode", "provider", "adaptive"):
         setting(db, base, int(args[0]), cmd, args[1])
         return route(db, base, {"mode": "power", "provider": "quota"}.get(cmd, "settings"), now)
     if cmd == "ask":

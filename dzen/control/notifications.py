@@ -1,56 +1,15 @@
 """Короткие отчёты и очередь событий. Текст ответов провайдеров не пересылается."""
 
-from datetime import timedelta
 from sqlite3 import Connection
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramRetryAfter
 
+from ..analytics.reporting import digest
 from ..automation.releases import local
 from ..automation.settings import control, error, quota
 from ..config import Settings
 from .views import STATUS, Screen, date
-
-
-def window(period: str, now: int, previous: bool = False) -> tuple[int, int]:
-    start = local(now).replace(hour=0, minute=0, second=0, microsecond=0)
-    if period == "week":
-        start -= timedelta(days=start.weekday())
-    elif period == "month":
-        start = start.replace(day=1)
-    elif period != "day":
-        raise ValueError("Период")
-    end = now + 1
-    if previous:
-        end = int(start.timestamp())
-        if period == "month":
-            start = (start - timedelta(days=1)).replace(day=1)
-        else:
-            start -= timedelta(days=7 if period == "week" else 1)
-    return int(start.timestamp()), end
-
-
-def digest(db: Connection, cfg: Settings, period: str, now: int, previous: bool = False) -> str:
-    start, end = window(period, now, previous)
-    a = db.execute(
-        """SELECT count(*),count(*) FILTER(WHERE state='accepted'),
-             count(*) FILTER(WHERE state='rejected') FROM articles WHERE demo=? AND created>=? AND created<?""",
-        (cfg.demo, start, end),
-    ).fetchone()
-    live = db.execute(
-        """SELECT count(*) FROM publications WHERE demo=0 AND state='published'
-                  AND published>=? AND published<?""",
-        (start, end),
-    ).fetchone()[0]
-    requests = db.execute(
-        "SELECT count(*) FROM usage WHERE started>=? AND started<?", (start, end)
-    ).fetchone()[0]
-    label = {"day": "День", "week": "Неделя", "month": "Месяц"}[period]
-    return (
-        f"{label} · {date(start)} — {date(end - 1)} МСК\n"
-        f"Создано статей {a[0]} · из них принято {a[1]}, отклонено {a[2]}\n"
-        f"Опубликовано в Дзене {live}\nПопыток запросов {requests}"
-    )
 
 
 def report_screen(db: Connection, cfg: Settings, period: str, now: int) -> Screen:

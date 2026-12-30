@@ -231,6 +231,9 @@ def scan(db: Connection, feeds: tuple[str, ...], cfg: Settings | None = None) ->
 
 
 def _ranked(db: Connection) -> list[dict]:
+    boosts = dict(
+        db.execute("SELECT category,boost FROM plan_bias WHERE (SELECT adaptive FROM control)=1")
+    )
     recent = db.execute("""SELECT t.category FROM topics t JOIN articles a ON a.topic_id=t.id
         ORDER BY a.id DESC LIMIT 1""").fetchone()
     output = []
@@ -246,6 +249,8 @@ def _ranked(db: Connection) -> list[dict]:
             "свежесть": fresh * 2,
             "смена_рубрики": -same * 4,
         }
+        if row["state"] == "planned" and row["category"] in boosts:
+            factors["результаты_выпуска"] = boosts[row["category"]]
         item.update(
             intent=potential(row["title"]),
             factors=factors,

@@ -14,6 +14,7 @@ from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, Telegra
 from aiogram.methods import TelegramMethod
 from aiogram.types import Message, Update
 
+from dzen.analytics.reporting import window
 from dzen.automation import editions as ed
 from dzen.automation.releases import parse_date
 from dzen.automation.settings import control, effective, quota, setting
@@ -21,7 +22,7 @@ from dzen.automation.worker import step
 from dzen.config import Settings, service_url
 from dzen.control.actions import route
 from dzen.control.bot import dispatcher
-from dzen.control.notifications import collect, deliver, notify, window
+from dzen.control.notifications import collect, deliver, notify
 from dzen.control.setup import Credentials, credentials, save
 from dzen.control.views import MENU
 from dzen.demo import seed

@@ -1,6 +1,7 @@
 """Настройки оператора поверх локальных разрешений. Ключей в таблицах пульта нет."""
 
 import json
+import re
 from dataclasses import replace
 from sqlite3 import Connection, Row
 from urllib.parse import unquote, urlsplit
@@ -32,7 +33,9 @@ def configured(cfg: Settings, name: str) -> bool:
         return False
     if name == "ollama":
         return True
-    if name == "cloudflare" and not (cfg.cf_rights and cfg.keys.get("account")):
+    if name == "cloudflare" and not (
+        cfg.cf_rights and re.fullmatch("[0-9a-f]{32}", cfg.keys.get("account", ""))
+    ):
         return False
     return name in cfg.confirmed and bool(cfg.keys.get(name, "").strip())
 
@@ -51,7 +54,7 @@ def setting(db: Connection, cfg: Settings, revision: int, key: str, value: str) 
             raise Blocked("Проверьте расходы. Автоматический запуск заблокирован")
     elif key == "daily" and value in ("2", "3"):
         pass
-    elif key == "reports" and value in ("0", "1"):
+    elif key in ("reports", "adaptive") and value in ("0", "1"):
         pass
     elif key == "provider" and configured(cfg, value):
         disabled = set(json.loads(row["disabled"]))

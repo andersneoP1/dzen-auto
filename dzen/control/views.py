@@ -314,6 +314,16 @@ def settings(db: Connection, cfg: Settings) -> Screen:
         rows += [
             [(f"Ссылка · {name}", f"ask:link:{rev}:{slug}")] for name, slug in SERVICES.items()
         ]
+    rows.append(
+        [
+            (
+                "Отключить учёт конверсий в плане"
+                if opts["adaptive"]
+                else "Учитывать конверсии в плане",
+                f"adaptive:{rev}:{1 - opts['adaptive']}",
+            )
+        ]
+    )
     rows.append([("Провайдеры", "quota")])
     return Screen(
         f"Настройки · {active.daily} статьи в сутки\nИнтервал {cfg.interval // 60} мин\n\n"
