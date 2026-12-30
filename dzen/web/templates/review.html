@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'sha256-{{ digest }}'; base-uri 'none'; form-action 'none'">
 <title>Dzen Auto · Вычитка выпуска 007.2</title>
 <style>
 *{box-sizing:border-box}
@@ -26,6 +26,13 @@ small,.kicker,nav,footer{font-size:14px}.kicker{color:var(--green);font-weight:6
 .note,details{background:#edf1eb;padding:15px 20px;margin-top:16px}
 .note{border-left:3px solid #bb7035;background:#f8f0df}
 .note p+p{margin-top:5px}small,footer,.sub{color:var(--muted)}
+#minutes{padding:18px 20px;margin-top:24px;background:#edf1eb}
+#minutes h3{margin:0 0 6px}
+#minutes div{display:flex;flex-wrap:wrap;gap:14px;margin:14px 0}
+#minutes label{font-size:14px;flex:1 1 152px;min-width:0}
+#minutes input{width:100%;margin-top:5px;font:inherit;font-size:17px;border:1px solid var(--muted);padding:8px;color:inherit;background:var(--paper)}
+#minutes output{display:block;color:var(--green);font-weight:600}
+#minutes button{margin-top:12px;padding:5px 12px;border:1px solid var(--green);color:var(--green);font:inherit;background:transparent;cursor:pointer}
 .toc{list-style:none;padding:0;margin:0 0 52px}
 .toc a{padding:17px 0;display:grid;grid-template-columns:44px minmax(0,1fr) 170px;gap:15px;align-items:center;text-decoration:none;color:var(--ink);border-bottom:1px solid var(--line)}
 .toc a:hover{color:var(--green);background:#eff3ea}.toc span{font-size:clamp(17px,2.1vw,23px);line-height:1.24;font-weight:600;letter-spacing:-.025em}
@@ -97,6 +104,15 @@ footer{border-top:1px solid var(--ink);padding:22px 0 46px;display:flex;justify-
 {% if loop.index == 2 and p.images.detail is defined %}{{ photo(p.images.detail) }}{% endif %}
 {% endfor %}</div>
 <p class="cta">{{ p.draft.cta }}</p>
+{% if p.number == 2 and p.approved %}
+<section id="minutes" aria-labelledby="calc-title">
+<h3 id="calc-title">Расчёт по журналу смены</h3>
+<small>Инструмент для вычитки. Сложите активные минуты одного администратора без ожидания и пересечений. Данные не отправляются и не сохраняются приложением.</small>
+<div>{% for label in ["Новые записи", "Переносы", "Без брони"] %}<label>{{ label }}, мин<input id="m{{ loop.index }}" type="number" min="0" max="1440" step="0.01" required autocomplete="off" inputmode="decimal"></label>{% endfor %}</div>
+<output for="m1 m2 m3" aria-live="polite">Укажите минуты по журналу. Для пустой группы введите 0.</output>
+<button type="button">Очистить</button>
+</section>
+{% endif %}
 {% endif %}
 {% if p.refs %}<h3>Первоисточники</h3>
 {% for ref in p.refs %}<blockquote><p>«{{ ref.body }}»</p><a href="{{ ref.url }}" target="_blank" rel="noopener noreferrer">{{ ref.url.split('/')[2] }} ↗</a></blockquote>{% endfor %}
@@ -140,4 +156,5 @@ footer{border-top:1px solid var(--ink);padding:22px 0 46px;display:flex;justify-
 <small>По журналу Budget Guard, включая проверку каталога. Попытка записывается до запроса. Успешный ответ API может не пройти проверку текста. Показаны только известные токены. Остатки квот аккаунтов и биллинг здесь не отображаются.</small>
 </section>
 </main><footer><span>Только для локального ревью. Публикации нет.</span><a href="#top">Наверх ↑</a></footer>
+{% if articles[1].approved %}<script>{{ calculator|safe }}</script>{% endif %}
 </body></html>

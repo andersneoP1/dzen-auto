@@ -1,5 +1,6 @@
 """Автономный просмотр серии и ZIP по явному перечню файлов."""
 
+import base64
 import hashlib
 import json
 import re
@@ -278,14 +279,17 @@ def build(db: Connection, cfg: Settings, *, reasons: list[str], retry: str | Non
     data = snapshot(db, cfg, bundle, reasons=reasons, retry=retry)
     folder = cfg.home / FOLDER
     folder.mkdir(exist_ok=True, parents=True)
+    templates = Path(__file__).with_name("web") / "templates"
     env = Environment(
-        loader=FileSystemLoader(Path(__file__).with_name("web") / "templates"),
+        loader=FileSystemLoader(templates),
         autoescape=True,
         undefined=StrictUndefined,
         trim_blocks=True,
         lstrip_blocks=True,
     )
-    html = env.get_template("review.html").render(**data)
+    calculator = (templates / "minutes.js").read_text(encoding="utf-8").strip()
+    digest = base64.b64encode(hashlib.sha256(calculator.encode()).digest()).decode()
+    html = env.get_template("review.html").render(**data, calculator=calculator, digest=digest)
     bundle["index.html"] = html.encode("utf-8")
     outputs = {
         "report.json": data,

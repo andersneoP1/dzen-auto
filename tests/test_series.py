@@ -128,6 +128,44 @@ def test_offline_report_respects_global_budget_stop(db: Connection, pinned: Sett
     assert any("Budget Guard" in r for r in result["reasons"])
 
 
+def test_calculator_script_is_pinned_and_content_is_escaped(
+    db: Connection, pinned: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+    import hashlib
+
+    from bs4 import BeautifulSoup
+
+    from dzen.review import snapshot
+
+    data = snapshot(db, pinned, {}, reasons=[])
+    assert not BeautifulSoup(build(db, pinned, reasons=[]).read_bytes(), "html.parser").select(
+        "script"
+    )
+    # Только данные шаблона в тестовой папке. Оценки, рецензии и вызовы моделей не создаются.
+    data["articles"][1].update(
+        approved=True,
+        author="test",
+        model="<script>invalid()</script>",
+        reviewer="other",
+        reviewer_model="test-review",
+        contributor=None,
+        editions=1,
+        reviews=1,
+        draft=dict(title="Пример", description="Текст", sections=[], cta="Тест"),
+    )
+    monkeypatch.setattr("dzen.review.snapshot", lambda *args, **kwargs: data)
+    html = build(db, pinned, reasons=[]).read_text(encoding="utf-8")
+    page = BeautifulSoup(html, "html.parser")
+    assert len(page.select("#minutes input[required]")) == 3
+    (script,) = page.select("script")
+    expected = base64.b64encode(hashlib.sha256(script.string.encode()).digest()).decode()
+    csp = page.select_one("meta[http-equiv]")["content"]
+    assert f"script-src 'sha256-{expected}'" in csp
+    assert "default-src 'none'" in csp and "form-action 'none'" in csp
+    assert "invalid()" not in script.string and not script.has_attr("src")
+
+
 def test_observations_require_matching_measurements(pinned: Settings) -> None:
     import hashlib
 
