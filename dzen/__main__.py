@@ -13,6 +13,7 @@ from .config import Settings, load
 from .db import backup, connect
 from .providers import Router
 from .queue import Blocked, enqueue, schedule, work
+from .research import collect, plan, scan
 
 
 def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any]) -> None:
@@ -25,7 +26,15 @@ def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any
 
 def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     cmd = args.command
-    if cmd == "usage":
+    if cmd == "source":
+        print(collect(db, args.title, args.url))
+    elif cmd == "scan":
+        results = scan(db, cfg.feeds)
+        print(results)
+        return int(not results.get("feeds"))
+    elif cmd == "plan":
+        print(json.dumps(plan(db), ensure_ascii=False, indent=2))
+    elif cmd == "usage":
         for row in db.execute(
             "SELECT provider,model,outcome,count(*) AS calls,sum(tokens) AS tokens FROM usage GROUP BY provider,model,outcome"
         ):
@@ -75,8 +84,23 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m dzen", description="Локальная редакция")
     sub = parser.add_subparsers(dest="command", required=True)
-    for cmd in ("usage", "qwen", "init", "backup", "status", "check", "schedule", "work", "serve"):
+    for cmd in (
+        "scan",
+        "plan",
+        "usage",
+        "qwen",
+        "init",
+        "backup",
+        "status",
+        "check",
+        "schedule",
+        "work",
+        "serve",
+    ):
         sub.add_parser(cmd)
+    source = sub.add_parser("source")
+    source.add_argument("title")
+    source.add_argument("url")
     sub.add_parser("retry").add_argument("id", type=int)
     args = parser.parse_args()
     try:

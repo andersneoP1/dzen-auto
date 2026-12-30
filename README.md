@@ -18,6 +18,7 @@
 | 000 | [Исследование платформ и выбор компонентов](docs/research.md) |
 | 001 | [Очередь, планировщик и резервные копии](docs/core.md) |
 | 002 | [Модели, маршруты и лимиты](docs/providers.md) |
+| 003 | [RSS, история и контент-план](docs/topics.md) |
 
 ## Быстрый старт
 
@@ -40,6 +41,8 @@ py -3.13 -m venv .venv
 Проверьте ядро командами `python -m dzen init`, `python -m dzen check`, `python -m dzen work`, `python -m dzen status`. Снимок БД создаёт `python -m dzen backup`.
 
 `python -m dzen qwen` проверяет установленную Qwen. `python -m dzen usage` показывает попытки и токены. Облако изначально выключено.
+
+Задайте `DA_FEEDS` списком разрешённых HTTPS-лент через запятую. `python -m dzen scan` пополняет план, `python -m dzen plan` показывает приоритеты.
 
 ## Архитектура
 
