@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>{{ article.title }}</title>
+<style>
+body{max-width:42rem;margin:auto;padding:2rem 5%;font:1.15rem/1.6 system-ui;color:#192725;overflow-wrap:anywhere}
+h1,h2{line-height:1.22}h1{font-size:clamp(1.7rem,5vw,2.4rem)}
+aside,figcaption{font-size:.92rem;color:#495f59}figure{margin:1.6rem 0}img{width:100%;height:auto}
+blockquote{border-left:3px solid #498578;padding-left:1rem;margin:1.6rem 0}a{color:#085f54}
+</style>
+<aside>{{ 'Демонстрация' if article.demo else 'Для автора' }} · {{ article.key }} · {{ stage }}<br>
+Перенесите текст в Студию. Вставьте оба файла в отмеченных местах, выберите обложку и сверьте оформление, права, источники и ссылки.</aside>
+<article>
+<h1>{{ article.title }}</h1>
+<p>{{ article.description }}</p>
+{% for block in article.blocks %}
+{% if block.kind == 'heading' %}<h2>{{ block.text }}</h2>
+{% elif block.kind == 'paragraph' %}<p>{{ block.text }}</p>
+{% elif block.kind == 'list_item' %}
+{% if loop.previtem.kind != 'list_item' %}<ul>{% endif %}
+<li>{{ block.text }}</li>
+{% if loop.nextitem.kind != 'list_item' %}</ul>{% endif %}
+{% elif block.kind == 'quote' %}<blockquote>{{ block.text }} <a rel="noreferrer" href="{{ block.url }}">Источник</a></blockquote>
+{% elif block.kind == 'cta' %}<p><a rel="noreferrer" href="{{ block.url }}">{{ block.text }}</a></p>
+{% elif block.kind == 'image' %}
+{% set img = images[block.role] %}
+<figure><img src="{{ img.role }}.webp" width="{{ img.width }}" height="{{ img.height }}" alt="{{ img.alt }}">
+<figcaption>{{ 'Обложка' if img.role == 'cover' else 'Внутри текста' }} · {{ img.role }}.webp · {{ img.alt }}</figcaption></figure>
+{% endif %}
+{% endfor %}
+</article>
+</html>

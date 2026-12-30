@@ -10,6 +10,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from .automation.free import contains_key, cost_alarm, request_matches
 from .config import Settings
 from .privacy import PRIVATE
 from .queue import Blocked, Deferred
@@ -190,6 +191,12 @@ class BudgetGuard:
     def enabled(self, name: str) -> bool:
         if self.cfg.demo or name not in CATALOG:
             return False
+        if self.db.execute(
+            """SELECT 1 FROM control WHERE mode='emergency'
+               OR EXISTS (SELECT 1 FROM json_each(control.disabled) WHERE value=?)""",
+            (name,),
+        ).fetchone():
+            return False
         if name == "ollama":
             return True
         if name == "cloudflare" and not (
@@ -205,6 +212,8 @@ class BudgetGuard:
         now = int(time.time())
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            if not self.enabled(name):
+                raise Blocked("Провайдер выключен оператором")
             if self.db.execute(
                 "SELECT 1 FROM usage WHERE outcome='budget_violation' LIMIT 1"
             ).fetchone():
@@ -242,10 +251,14 @@ class BudgetGuard:
 
     def finish(self, request: int, outcome: str, tokens: int = 0, pause: int = 0) -> None:
         with self.db:
-            self.db.execute(
-                "UPDATE usage SET outcome=?,tokens=?,cooldown=? WHERE id=?",
+            changed = self.db.execute(
+                "UPDATE usage SET outcome=?,tokens=?,cooldown=? WHERE id=? AND outcome='reserved'",
                 (outcome, tokens, int(time.time()) + pause, request),
-            )
+            ).rowcount
+            if changed and outcome == "budget_violation":
+                self.db.execute(
+                    "UPDATE control SET mode='emergency',revision=revision+1 WHERE id=1"
+                )
 
     def post(
         self,
@@ -259,7 +272,9 @@ class BudgetGuard:
         spec = CATALOG.get(name)
         if not spec:
             raise Blocked("Неизвестный провайдер")
-        if not allowed(name, task, body):
+        if not allowed(name, task, body) or not request_matches(
+            self.cfg, name, task, headers, body
+        ):
             raise Blocked("Параметры запроса вне бесплатного маршрута")
         if name == "cloudflare":
             account = self.cfg.keys.get("account", "")
@@ -273,8 +288,7 @@ class BudgetGuard:
             raise Blocked("Неизвестный адрес")
         return self._send(name, task, url, headers, body, transport)
 
-    def discover(self, name: str, transport: httpx.BaseTransport | None = None) -> list[str]:
-        """Читаем только каталог локальных моделей или карточку FLUX, без генерации."""
+    def _catalogue(self, name: str) -> tuple[str, dict[str, str]]:
         headers = {}
         if name == "ollama":
             url = "http://127.0.0.1:11434/api/tags"
@@ -287,6 +301,11 @@ class BudgetGuard:
             headers = {"Authorization": "Bearer " + self.cfg.keys.get(name, "")}
         else:
             raise Blocked("Нет разрешённого каталога")
+        return url, headers
+
+    def discover(self, name: str, transport: httpx.BaseTransport | None = None) -> list[str]:
+        """Читаем только каталог локальных моделей или карточку FLUX, без генерации."""
+        url, headers = self._catalogue(name)
         req, data = self._send(name, "discover", url, headers, None, transport)
         rows = data.get("models" if name == "ollama" else "result")
         if not isinstance(rows, list) or data.get("success", True) is not True:
@@ -311,13 +330,18 @@ class BudgetGuard:
         body: dict[str, Any] | None,
         transport: httpx.BaseTransport | None,
     ) -> tuple[int, dict[str, Any]]:
+        if body is None and (task != "discover" or (url, headers) != self._catalogue(name)):
+            raise Blocked("Проверьте адрес и параметры каталога")
         request = self.reserve(name, task)
         try:
             with httpx.Client(
-                timeout=100 if body else 12, trust_env=False, transport=transport
+                timeout=100 if body is not None else 12,
+                trust_env=False,
+                transport=transport,
+                follow_redirects=False,
             ) as client:
                 response = client.request(
-                    "POST" if body else "GET", url, headers=headers, json=body
+                    "POST" if body is not None else "GET", url, headers=headers, json=body
                 )
                 response.raise_for_status()
                 result = response.json()
@@ -335,8 +359,7 @@ class BudgetGuard:
         except (httpx.HTTPError, ValueError):
             self.finish(request, "invalid_response", pause=300)
             raise Unavailable("Нет ответа провайдера") from None
-        usage = result.get("usage")
-        if isinstance(usage, dict) and usage.get("cost") not in (None, 0, "0", "0.0"):
+        if cost_alarm(result):
             self.finish(request, "budget_violation")
             raise Blocked("Провайдер сообщил о ненулевой стоимости. Запросы остановлены")
         return request, result
@@ -452,15 +475,16 @@ class Router:
             )
             raise InvalidReply from None
         reported = out.get("model") or out.get("modelVersion")
+        if (
+            PRIVATE.search(content)
+            or contains_key(self.guard.cfg, content)
+            or (isinstance(reported, str) and contains_key(self.guard.cfg, reported))
+        ):
+            self.guard.finish(req, "private_response", tokens)
+            raise Blocked("Ответ содержит закрытые данные и не сохранён")
+        self.guard.finish(req, "ok", tokens)
         if not isinstance(reported, str) or not re.fullmatch(
             r"[a-zA-Z0-9._:/@+-]{1,160}", reported
         ):
             reported = None
-        if PRIVATE.search(content) or any(
-            len(value) >= 8 and (value in content or value in (reported or ""))
-            for value in self.guard.cfg.keys.values()
-        ):
-            self.guard.finish(req, "private_response", tokens)
-            raise InvalidReply("Ответ не прошёл проверку конфиденциальности")
-        self.guard.finish(req, "ok", tokens)
         return Reply(content.strip(), name, reported or spec.model, tokens or None, reported)
