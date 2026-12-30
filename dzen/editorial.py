@@ -58,6 +58,28 @@ def structured(reply: Reply) -> dict[str, Any]:
     raise InvalidReply("Неверный формат ответа")
 
 
+def parse_review(reply: Reply) -> dict[str, Any]:
+    """Сохраняем замечания вида «фрагмент + причина» без потери решения редактора."""
+    obj = structured(reply)
+    if type(obj.get("approved")) is not bool or len(encode(obj)) > 2200:
+        raise InvalidReply("Неполная рецензия")
+    for key in ("issues", "unsupported"):
+        values = obj.get(key)
+        if not isinstance(values, list):
+            raise InvalidReply("Неполная рецензия")
+        for i, value in enumerate(values):
+            if isinstance(value, str) and value.strip():
+                continue
+            if (
+                not isinstance(value, dict)
+                or set(value) != {"fragment", "reason"}
+                or not all(isinstance(s, str) and s.strip() for s in value.values())
+            ):
+                raise InvalidReply("Неполная рецензия")
+            values[i] = f"«{value['fragment']}» — {value['reason']}"
+    return obj
+
+
 def content(name: str) -> str:
     return (CONTENT / name).read_text(encoding="utf-8").strip()
 
@@ -272,16 +294,7 @@ def prepare(
         not demo and review.model.removesuffix(":free") == row["model"].removesuffix(":free")
     ):
         raise Blocked("Независимая проверка обязательна")
-    obj = structured(review)
-    if (
-        len(encode(obj)) > 2200
-        or type(obj.get("approved")) is not bool
-        or not all(
-            isinstance(obj.get(k), list) and all(isinstance(v, str) for v in obj[k])
-            for k in ("issues", "unsupported")
-        )
-    ):
-        raise InvalidReply("Неполная рецензия")
+    obj = parse_review(review)
     with db:
         if not db.execute(
             """UPDATE articles SET state='reviewed',reviewer=?,review=?,reviewer_model=?

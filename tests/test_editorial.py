@@ -44,6 +44,20 @@ def test_malformed(data: str) -> None:
         structured(Reply(data, "bad", "bad"))
 
 
+def test_review_does_not_drop_objects() -> None:
+    from dzen.editorial import parse_review
+    from dzen.providers import InvalidReply
+
+    def reply(issue: dict) -> Reply:
+        data = {"approved": False, "issues": [issue], "unsupported": []}
+        return Reply(json.dumps(data), "gemini", "model")
+
+    obj = parse_review(reply(dict(fragment="Шаг", reason="Нет примера")))
+    assert obj["issues"] == ["«Шаг» — Нет примера"] and not obj["approved"]
+    with pytest.raises(InvalidReply):
+        parse_review(reply(dict(reason="Нет примера")))
+
+
 def test_composition_rotates_within_category(db: Connection) -> None:
     from dzen.editorial import choose_format
 
@@ -72,6 +86,13 @@ def test_edit_requires_unreviewed_cloud_draft(db: Connection) -> None:
     assert db.execute("SELECT previous_draft FROM editorial_edits").fetchone()[0] == before
     changed = article(db, aid)
     assert changed["state"] == "draft" and changed["author"] == "groq" and not changed["review"]
+
+    class SameModel:
+        def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
+            return Reply("{}", "openrouter", "openai/gpt-oss-20b:free")
+
+    with pytest.raises(Blocked, match="Независимая"):
+        prepare(db, SameModel(), "x")
 
     class Reader:
         def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:

@@ -23,7 +23,7 @@ class SampleWriter:
             return Reply(
                 encode({"approved": True, "issues": [], "unsupported": []}),
                 "sample-review",
-                "offline",
+                "offline-review",
             )
         article = json.loads(content("examples.json"))[ctx["category"]]
         if task == "outline":
