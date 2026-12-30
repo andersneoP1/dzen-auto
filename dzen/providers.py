@@ -346,6 +346,39 @@ class BudgetGuard:
         except sqlite3.Error:
             raise Blocked("Не удалось сверить общий расход квот") from None
 
+    def daily_limit(self, name: str) -> int:
+        spec = CATALOG[name]
+        if (
+            name == "cloudflare"
+            and self.cfg.scope == "007.2"
+            and spec.model == "@cf/black-forest-labs/flux-1-schnell"
+        ):
+            return SERIES_CF_ATTEMPTS
+        return spec.daily
+
+    def usage_window(self, now: int) -> list[dict]:
+        """Снимок суточного учёта. Не резервирует попытку и не обещает доступность API."""
+        windows = []
+        for name in CATALOG:
+            daily = self.daily_limit(name)
+            current = self.db.execute(
+                "SELECT count(*) FROM usage WHERE provider=? AND started>?", (name, now - 86400)
+            ).fetchone()[0]
+            try:
+                prior = len(self._prior_usage(name, now)[0])
+            except Blocked:
+                prior = None
+            windows.append(
+                dict(
+                    provider=name,
+                    daily=daily,
+                    current=current,
+                    prior=prior,
+                    remaining=max(0, daily - current - prior) if prior is not None else None,
+                )
+            )
+        return windows
+
     def reserve(self, name: str, task: str, *, mock: bool = False) -> int:
         if not self.enabled(name):
             raise Blocked("Провайдер выключен")
@@ -375,13 +408,7 @@ class BudgetGuard:
             )
             starts = sorted(starts + previous, reverse=True)
             cooldown = max(cooldown, pause)
-            daily = spec.daily
-            if (
-                name == "cloudflare"
-                and self.cfg.scope == "007.2"
-                and spec.model == "@cf/black-forest-labs/flux-1-schnell"
-            ):
-                daily = SERIES_CF_ATTEMPTS
+            daily = self.daily_limit(name)
             for window, limit in ((60, spec.minute), (86400, daily)):
                 if len(starts) >= limit:
                     cooldown = max(cooldown, starts[limit - 1] + window)

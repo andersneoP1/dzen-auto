@@ -39,6 +39,9 @@ def test_read_only_quota_window(
         guard.reserve("groq", "write")
         with pytest.raises(Unavailable) as exc:
             guard.reserve("groq", "review")
+        window = next(q for q in guard.usage_window(100000) if q["provider"] == "groq")
+        assert window["current"] == 1 and window["prior"] == window["daily"] - 1
+        assert window["remaining"] == 0
         assert exc.value.retry_at(100000) == 80000 + 86400 and owner.total_changes == changes
         assert (
             owner.execute("SELECT COUNT(*) FROM usage").fetchone()[0] == CATALOG["groq"].daily - 1
@@ -51,6 +54,7 @@ def test_read_only_quota_window(
             owner.execute("UPDATE usage SET cooldown=0,outcome='budget_violation'")
         with pytest.raises(Blocked, match="бюджета"):
             guard.reserve("groq", "outline")
+        assert all(q["remaining"] is None for q in guard.usage_window(100000))
         assert db.execute("SELECT COUNT(*) FROM usage").fetchone()[0] == 1
 
 
