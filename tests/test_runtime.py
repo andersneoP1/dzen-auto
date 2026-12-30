@@ -173,7 +173,17 @@ def test_rotation_and_autorun_path_only(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 def test_required_windows_entrypoints() -> None:
-    for name in ("install", "start", "stop", "status", "setup_telegram", "backup", "diagnostics"):
+    for name in (
+        "install",
+        "first_start",
+        "setup_keys",
+        "start",
+        "stop",
+        "status",
+        "setup_telegram",
+        "backup",
+        "diagnostics",
+    ):
         script = (ROOT / f"{name}.bat").read_text(encoding="ascii")
         assert 'pushd "%~dp0"' in script and ".venv" in script
         assert "autorun" not in script and "taskkill" not in script

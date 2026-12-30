@@ -4,6 +4,11 @@ pushd "%~dp0" || exit /b 1
 set "PYTHONUTF8=1"
 set "PYTHONPATH="
 set "PYTHONNOUSERSITE=1"
+if not "%~1"=="" (
+  echo Usage: setup_telegram.bat
+  popd
+  exit /b 2
+)
 if not exist ".venv\Scripts\python.exe" (
   echo Run install.bat first.
   popd

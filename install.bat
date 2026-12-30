@@ -5,6 +5,11 @@ set "PYTHONUTF8=1"
 set "PYTHONPATH="
 set "PYTHONNOUSERSITE=1"
 set "PIP_DISABLE_PIP_VERSION_CHECK=1"
+if not "%~1"=="" (
+  echo Usage: install.bat
+  popd
+  exit /b 2
+)
 if not exist ".venv\Scripts\python.exe" (
   py -3.13 -m venv .venv
   if errorlevel 1 goto failed
@@ -15,7 +20,7 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 ".venv\Scripts\python.exe" -m pip check
 if errorlevel 1 goto failed
-echo Dzen Auto installed. See README.md before enabling processing.
+echo Dzen Auto installed. Run first_start.bat to configure services.
 popd
 if not defined DZEN_NO_PAUSE pause
 exit /b 0

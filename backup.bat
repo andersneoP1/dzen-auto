@@ -9,6 +9,11 @@ if not exist ".venv\Scripts\python.exe" (
   popd
   exit /b 1
 )
+if not "%~2"=="" (
+  echo Usage: backup.bat [--demo]
+  popd
+  exit /b 2
+)
 set "MODE="
 if /I "%~1"=="--demo" set "MODE=--demo"
 if not "%~1"=="" if not defined MODE (

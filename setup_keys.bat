@@ -1,13 +1,27 @@
 @echo off
 setlocal
-cd /d "%~dp0"
-if not exist ".venv\Scripts\pythonw.exe" (
-  py -3.13 -m venv .venv || goto fail
-  ".venv\Scripts\python.exe" -m pip install -r requirements.txt || goto fail
+pushd "%~dp0" || exit /b 1
+set "PYTHONUTF8=1"
+set "PYTHONPATH="
+set "PYTHONNOUSERSITE=1"
+if not "%~1"=="" (
+  echo Usage: setup_keys.bat
+  popd
+  exit /b 2
 )
+if not exist ".venv\Scripts\pythonw.exe" (
+  call "%~dp0install.bat"
+  if errorlevel 1 goto fail
+)
+".venv\Scripts\python.exe" -c "import tkinter, aiogram, dzen.setup_keys"
+if errorlevel 1 goto fail
 start "" ".venv\Scripts\pythonw.exe" -m dzen.setup_keys
-exit /b
+set "RC=%ERRORLEVEL%"
+popd
+exit /b %RC%
+
 :fail
-echo Install Python 3.13 with Tk and dependencies from requirements.txt.
-pause
+echo Run install.bat with Python 3.13 and Tcl/Tk first.
+popd
+if not defined DZEN_NO_PAUSE pause
 exit /b 1

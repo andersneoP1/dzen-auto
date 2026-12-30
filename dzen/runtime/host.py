@@ -236,7 +236,11 @@ async def run(cfg: Settings, *, require_bot: bool = False, no_bot: bool = False)
         if active(cfg.home, "worker"):
             raise Blocked("Шаг обработки предыдущего запуска ещё выполняется")
         identity = None
-        if not cfg.demo and not no_bot and (require_bot or SETTINGS.exists()):
+        if (
+            not cfg.demo
+            and not no_bot
+            and (require_bot or (cfg.telegram_enabled and SETTINGS.exists()))
+        ):
             identity = credentials()
         log = logger(cfg.home)
         host = Host(cfg, db, log)

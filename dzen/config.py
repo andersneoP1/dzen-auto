@@ -40,6 +40,7 @@ class Settings:
     reviewers: tuple[str, ...] = REVIEWERS
     ollama: bool = True
     inspect_visuals: bool = False
+    telegram_enabled: bool = True
     publication_daily: int = 2
     publication_interval: int = MIN_INTERVAL
 
@@ -90,11 +91,16 @@ def service_url(cfg: Settings, category: str) -> str:
     return url
 
 
-def load(demo: bool = False) -> Settings:
+def load(demo: bool = False, *, root: Path | None = None) -> Settings:
     """Демонстрация не читает ключей и не разделяет состояния с рабочим запуском."""
+    root = (root or ROOT).resolve()
     if demo:
-        return Settings(ROOT / "var" / "demo", demo=True)
-    env = {**dotenv_values(ROOT / ".env", interpolate=False), **os.environ}
+        return Settings(root / "var" / "demo", demo=True, telegram_enabled=False)
+    return from_env(root, {**dotenv_values(root / ".env", interpolate=False), **os.environ})
+
+
+def from_env(root: Path, env: dict[str, str | None]) -> Settings:
+    """Общий разбор .env и ещё не сохранённого ввода мастера."""
 
     def value(key: str, default: str = "") -> str:
         return (env.get(key) or default).strip()
@@ -102,12 +108,12 @@ def load(demo: bool = False) -> Settings:
     def items(key: str) -> tuple[str, ...]:
         return tuple(v.strip() for v in value(key).split(",") if v.strip())
 
-    home = (ROOT / value("DA_HOME", "var")).resolve()
+    home = (root / value("DA_HOME", "var")).resolve()
     daily = int(value("DA_DAILY", "2"))
     minutes = int(value("DA_MIN_INTERVAL_MINUTES", "180"))
     if not 1 <= minutes <= 1440:
         raise ValueError("DA_MIN_INTERVAL_MINUTES")
-    if not home.is_relative_to(ROOT / "var") or daily not in (2, 3):
+    if not home.is_relative_to(root / "var") or daily not in (2, 3):
         raise ValueError("DA_HOME или DA_DAILY")
     return Settings(
         home / "live",
@@ -128,6 +134,7 @@ def load(demo: bool = False) -> Settings:
         reviewers=items("DA_REVIEW_ROUTES") if "DA_REVIEW_ROUTES" in env else REVIEWERS,
         ollama=value("DA_OLLAMA", "1") == "1",
         inspect_visuals=value("DA_INSPECT_VISUALS") == "1",
+        telegram_enabled=value("DA_TELEGRAM_ENABLED", "1") == "1",
         publication_daily=int(value("DA_PUBLICATION_DAILY", "2")),
         publication_interval=int(value("DA_PUBLICATION_MIN_INTERVAL_MINUTES", "180")) * 60,
     )

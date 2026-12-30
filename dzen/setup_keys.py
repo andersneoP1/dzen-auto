@@ -85,12 +85,37 @@ def ensure_env(root: Path) -> Path:
     return path
 
 
+WORK_FIELDS = {
+    "DA_CONTACT_URL",
+    "DA_FEEDS",
+    "DA_PRIMARY_DOMAINS",
+    "DA_DAILY",
+    "DA_MIN_INTERVAL_MINUTES",
+    "DA_PUBLICATION_DAILY",
+    "DA_PUBLICATION_MIN_INTERVAL_MINUTES",
+    "DA_AUTHOR_ROUTES",
+    "DA_REVIEW_ROUTES",
+    "DA_OLLAMA",
+    "DA_INSPECT_VISUALS",
+    "DA_TELEGRAM_ENABLED",
+    "DA_FETCH_FULL",
+}
+
+
 def save_env(path: Path, updates: dict[str, str]) -> None:
     """Сохраняем комментарии и посторонние параметры. Проверяем копию до замены."""
     if (
         path.is_symlink()
-        or not updates.keys() <= KEYS.keys() | {"DA_FREE_ONLY_CONFIRMED", "DA_CF_RIGHTS_CONFIRMED"}
-        or any(not re.fullmatch(r"[a-zA-Z0-9._,~/+=:-]+", v) for v in updates.values())
+        or not updates.keys()
+        <= KEYS.keys() | WORK_FIELDS | {"DA_FREE_ONLY_CONFIRMED", "DA_CF_RIGHTS_CONFIRMED"}
+        or any(
+            (
+                not re.fullmatch(r"[a-zA-Z0-9._,~/+=:-]+", v)
+                if k in KEYS
+                else any(c.isspace() or ord(c) < 32 or c in "'\"\\" for c in v)
+            )
+            for k, v in updates.items()
+        )
     ):
         raise ValueError
     raw = path.read_bytes()
