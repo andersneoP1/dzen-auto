@@ -9,6 +9,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from .automation.free import cost_alarm, request_matches
 from .config import Settings
 from .privacy import PRIVATE
 from .queue import Blocked, Deferred
@@ -138,6 +139,10 @@ class BudgetGuard:
             return False
         if name == "ollama":
             return True
+        if name == "cloudflare" and not (
+            self.cfg.cf_rights and re.fullmatch("[0-9a-f]{32}", self.cfg.keys.get("account", ""))
+        ):
+            return False
         return name in self.cfg.confirmed and bool(self.cfg.keys.get(name, "").strip())
 
     def reserve(self, name: str, task: str) -> int:
@@ -180,7 +185,7 @@ class BudgetGuard:
     def finish(self, request: int, outcome: str, tokens: int = 0, pause: int = 0) -> None:
         with self.db:
             self.db.execute(
-                "UPDATE usage SET outcome=?,tokens=?,cooldown=? WHERE id=?",
+                "UPDATE usage SET outcome=?,tokens=?,cooldown=? WHERE id=? AND outcome='reserved'",
                 (outcome, tokens, int(time.time()) + pause, request),
             )
 
@@ -196,7 +201,7 @@ class BudgetGuard:
         spec = CATALOG.get(name)
         if not spec:
             raise Blocked("Неизвестный провайдер")
-        if not allowed(name, task, body):
+        if not allowed(name, task, body) or not request_matches(self.cfg, name, headers, body):
             raise Blocked("Параметры запроса вне бесплатного маршрута")
         if name == "cloudflare":
             account = self.cfg.keys.get("account", "")
@@ -210,7 +215,9 @@ class BudgetGuard:
             raise Blocked("Неизвестный адрес")
         request = self.reserve(name, task)
         try:
-            with httpx.Client(timeout=100, trust_env=False, transport=transport) as client:
+            with httpx.Client(
+                timeout=100, trust_env=False, transport=transport, follow_redirects=False
+            ) as client:
                 response = client.post(url, headers=headers, json=body)
                 response.raise_for_status()
                 result = response.json()
@@ -228,8 +235,7 @@ class BudgetGuard:
         except (httpx.HTTPError, ValueError):
             self.finish(request, "invalid_response", pause=300)
             raise Unavailable("Нет ответа провайдера") from None
-        usage = result.get("usage")
-        if isinstance(usage, dict) and usage.get("cost") not in (None, 0, "0", "0.0"):
+        if cost_alarm(result):
             self.finish(request, "budget_violation")
             raise Blocked("Провайдер сообщил о ненулевой стоимости. Запросы остановлены")
         return request, result
