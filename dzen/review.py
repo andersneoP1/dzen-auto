@@ -299,9 +299,25 @@ def build(db: Connection, cfg: Settings, *, reasons: list[str], retry: str | Non
         public_text(cfg, text)
         bundle[name] = text.encode("utf-8")
     public_text(cfg, html)
+    return write_bundle(folder, FOLDER, bundle)
+
+
+def write_bundle(folder: Path, stem: str, bundle: dict[str, bytes]) -> Path:
+    """Упаковываем только созданные в памяти файлы, без обхода рабочего каталога."""
+    if (
+        folder.is_symlink()
+        or folder.is_junction()
+        or not re.fullmatch(r"review-[0-9.]+", stem)
+        or any(
+            not re.fullmatch(r"(?:[a-z0-9-]+/){0,2}[a-z0-9-]+[.](?:json|html|txt|webp)", name)
+            for name in bundle
+        )
+    ):
+        raise Blocked("Недопустимый путь к материалам")
+    folder.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=folder) as temp:
         stage = Path(temp)
-        archive = stage / (FOLDER + ".zip")
+        archive = stage / (stem + ".zip")
         with ZipFile(archive, "w", compression=ZIP_DEFLATED) as out:
             for name, content in bundle.items():
                 out.writestr(ZipInfo(name), content, compress_type=ZIP_DEFLATED)
@@ -310,9 +326,11 @@ def build(db: Connection, cfg: Settings, *, reasons: list[str], retry: str | Non
                 raise Blocked("Ошибка сборки ZIP")
         for name, content in bundle.items():
             dest = folder / name
-            if dest.is_symlink() or dest.parent.is_symlink() or dest.parent.is_junction():
+            if dest.is_symlink() or any(
+                d.is_symlink() or d.is_junction() for d in dest.parents if d.is_relative_to(folder)
+            ):
                 raise Blocked("Выход за каталог отчёта")
-            dest.parent.mkdir(exist_ok=True)
+            dest.parent.mkdir(exist_ok=True, parents=True)
             file = stage / dest.name
             file.write_bytes(content)
             file.replace(dest)
