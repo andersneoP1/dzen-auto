@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Dzen Auto · Вычитка выпуска 007.2</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#18271f;--green:#006045;--muted:#58665d;--line:#d5d9d3;--paper:#fbfbf7}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 "Segoe UI",Arial,sans-serif}
+header,main,footer{width:min(1140px,91%);margin:auto}header,nav,.kicker,.flow{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+header{padding:21px 0;border-bottom:1px solid var(--ink);justify-content:space-between}
+strong.logo{font-size:21px;letter-spacing:-.7px}.logo i{color:var(--green);font:italic 24px Georgia,serif}
+a{color:var(--green);text-underline-offset:4px}nav a{text-decoration:none}a:hover{text-decoration:underline}
+:focus-visible{outline:3px solid #d47934;outline-offset:4px}
+h1,h2,h3,p{margin:0}h1,h2{font:normal clamp(34px,4.7vw,62px)/1.07 Georgia,serif;letter-spacing:-.035em;text-wrap:balance}
+h1{font-size:clamp(43px,6.6vw,86px);margin:10px 0 26px}
+h3{font-size:22px;line-height:1.24;margin:32px 0 15px;letter-spacing:-.025em}
+small,.kicker,nav,footer{font-size:14px}.kicker{color:var(--green);font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+#issue{padding:42px 0 26px}.warning{color:#7d3f0b}.stats{display:grid;grid-template-columns:repeat(4,1fr);margin:0 0 22px;gap:18px}
+.stats div{border-top:1px solid var(--line);padding-top:12px}
+.stats b{font:normal 37px/1.1 Georgia,serif;display:block;margin-bottom:5px}
+.note,details{background:#edf1eb;padding:15px 20px;margin-top:16px}
+.note{border-left:3px solid #bb7035;background:#f8f0df}
+.note p+p{margin-top:5px}small,footer,.sub{color:var(--muted)}
+.toc{list-style:none;padding:0;margin:0 0 52px}
+.toc a{padding:17px 0;display:grid;grid-template-columns:44px minmax(0,1fr) 170px;gap:15px;align-items:center;text-decoration:none;color:var(--ink);border-bottom:1px solid var(--line)}
+.toc a:hover{color:var(--green);background:#eff3ea}.toc span{font-size:clamp(17px,2.1vw,23px);line-height:1.24;font-weight:600;letter-spacing:-.025em}
+.toc em{font:italic 23px Georgia,serif;color:var(--green)}
+.toc small{text-align:right}
+article,#benchmark{border-top:1px solid var(--ink);padding:38px 0 54px;scroll-margin-top:12px}
+article{display:grid;grid-template-columns:215px minmax(0,740px);gap:clamp(30px,6vw,96px)}
+aside strong{display:block;color:var(--green);font:italic 58px Georgia,serif}
+aside p{font-size:15px;padding:12px 0;border-bottom:1px solid var(--line)}aside a{display:block;margin-top:19px}
+.lead{font:normal 22px/1.47 Georgia,serif;color:var(--muted);margin:20px 0 26px}
+.prose p,.cta{font:19px/1.65 Georgia,serif;margin:13px 0;overflow-wrap:anywhere}
+.cta{border-left:3px solid var(--green);padding:0 0 0 18px;font-style:italic;margin-top:26px}
+img{display:block;width:100%;height:auto;margin:22px 0 8px}blockquote{margin:14px 0 20px}blockquote p{margin-bottom:4px}
+summary{cursor:pointer;font-weight:600;color:var(--green)}details p,#benchmark p{margin-top:12px}
+.scroll{overflow:auto;margin:18px 0 20px}table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+td,th{text-align:left;padding:10px 13px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--green)}
+footer{border-top:1px solid var(--ink);padding:22px 0 46px;display:flex;justify-content:space-between;gap:9px}
+@media(max-width:800px){article{display:block}aside{margin-bottom:20px}aside strong{font-size:38px}aside p,aside a{display:inline-block;margin:4px 10px 3px 0;padding:0;border:0}
+.toc a{grid-template-columns:32px 1fr;gap:6px}.toc small{grid-column:2;text-align:left}.stats{grid-template-columns:1fr 1fr}
+.prose p,.cta{font-size:18px}.lead{font-size:20px}.scroll table{min-width:620px}nav{gap:12px}details{padding:13px}
+}
+@media print{body{background:white}header nav,aside a,footer a{display:none}article,#benchmark{break-before:page;display:block}article aside{margin-bottom:16px}article aside p{display:inline;padding-right:10px}p,blockquote{orphans:3;widows:3}h3{break-after:avoid}.scroll{overflow:visible}.scroll table{min-width:0;font-size:11px}}
+</style>
+</head>
+<body>
+<header id="top"><strong class="logo">Dzen <i>Auto</i></strong>
+<nav aria-label="Разделы"><a href="#issue">Материалы</a><a href="#benchmark">Сравнение моделей</a><a href="#usage">Запросы</a></nav></header>
+<main>
+{% macro photo(image) %}<img src="{{ image.src }}" alt="{{ image.alt }}"><small>{{ image.license }} · {% if image.scene_ok == true %}Локальная проверка сюжета пройдена{% elif image.scene_ok == false %}Проверить дефекты и соответствие сюжету{% else %}Ожидает проверки сюжета{% endif %}</small>{% endmacro %}
+<section id="issue">
+<div class="kicker">Редакция / 007.2 <span class="warning">{{ "В работе" if status == "PARTIAL" else "На вычитке" }}</span></div>
+<h1>Малый бизнес<br>и автоматизация</h1>
+<div class="stats">
+<div><b>{{ counts.texts }} / 5</b>Текстов для чтения</div>
+<div><b>{{ counts.accepted }} / 5</b>Прошли рецензию и проверки</div>
+<div><b>{{ counts.images }} / 10</b>Иллюстраций</div>
+<div><b>{{ counts.sources }}</b>Проверенных выдержек</div>
+</div>
+{% if reasons or retry %}<div class="note">{% for reason in reasons %}<p>{{ reason }}</p>{% endfor %}
+{% if retry %}<p>Повторная проверка в {{ retry }} по Москве при работающем процессе.</p>{% endif %}</div>{% endif %}
+</section>
+<ol class="toc">{% for p in articles %}<li><a href="#a{{ p.number }}"><em>0{{ p.number }}</em><span>{{ p.draft.title if p.draft else p.topic }}</span>
+<small>{{ p.format }}<br>{{ "Текст принят" if p.approved else "Черновик" if p.draft else "Тема" }} · {{ p.images|length }}/2 фото</small></a></li>{% endfor %}</ol>
+{% for p in articles %}
+<article id="a{{ p.number }}">
+<aside><strong>0{{ p.number }}</strong><p>{{ p.category }}<br>{{ p.format }}</p>
+<p>{{ "Текст принят" if p.approved else "Без независимого допуска" }}</p>
+{% if p.audit %}<p>Слов — {{ p.audit.metrics.words }} · разделов — {{ p.audit.metrics.sections }}</p>{% endif %}
+<p>{{ p.images|length }} из 2 иллюстраций</p>
+{% if p.approved %}<p>Автор · {{ p.author }}<br>Редактор · {{ p.reviewer }}</p>{% endif %}
+<a href="#top">↑ К оглавлению</a></aside>
+<div>
+<h2>{{ p.draft.title if p.draft else p.topic }}</h2>
+{% if p.draft %}
+<p class="lead">{{ p.draft.description }}</p>
+{% if p.images.cover is defined %}{{ photo(p.images.cover) }}{% endif %}
+<div class="prose">{% for sec in p.draft.sections %}
+<h3>{{ sec.heading }}</h3>
+{% for paragraph in sec.steps %}<p>{{ paragraph }}</p>{% endfor %}
+{% if loop.index == 2 and p.images.detail is defined %}{{ photo(p.images.detail) }}{% endif %}
+{% endfor %}</div>
+<p class="cta">{{ p.draft.cta }}</p>
+{% endif %}
+{% if p.refs %}<h3>Первоисточники</h3>
+{% for ref in p.refs %}<blockquote><p>«{{ ref.body }}»</p><a href="{{ ref.url }}" target="_blank" rel="noopener noreferrer">{{ ref.url.split('/')[2] }} ↗</a></blockquote>{% endfor %}
+{% endif %}
+{% if p.audit %}{% set a=p.audit %}
+<details><summary>Проверка текста · {{ a.errors|length }} замечаний</summary>
+<p>Совпало цитат — {{ a.quotes_matched }}. Сигналов Humanizer RU — {{ a.style_signals }}. Доля вводных слов — {{ "%.1f"|format(a.metrics.filler_share * 100) }}%.</p>
+<p>Сравнено других текстов — {{ a.archive.compared }}. Метод — {{ a.archive.method }}. Повторов внутри текста — {{ a.repeated_parts|length }}.</p>
+{% if a.archive.nearest %}<p>Ближайший материал — № {{ a.archive.nearest.id }}. Сходство по полю «{{ a.archive.nearest.field }}» — {{ a.archive.nearest.similarity }} при пороге {{ a.archive.nearest.threshold }}.</p>{% endif %}
+{% if a.calculations %}<p>Проверенные учебные расчёты</p><ul>{% for text in a.calculations %}<li>{{ text }}</li>{% endfor %}</ul>{% endif %}
+{% for n in a.numbers %}{% if not n.basis or not n.basis.startswith("условный расчёт") %}<p>{{ n.number }} · {{ n.basis or "требует проверки" }}</p>{% endif %}{% endfor %}
+{% for error in a.errors %}<p>{{ error }}</p>{% endfor %}
+<p>Локальные правила не подтверждают достоверность всех выводов. Перед публикацией нужна авторская вычитка.</p></details>
+{% endif %}
+</div></article>{% endfor %}
+<section id="benchmark">
+<div class="kicker">Эксперимент / 007.2</div>
+<h2>Сравнение моделей</h2>
+<p>Три одинаковых задания на текст и одна редакторская проверка из четырёх фрагментов. Для времени и токенов указана медиана по ответам на письменные задания, в скобках — размер выборки.</p>
+{% if benchmark.summary %}<div class="scroll"><table><thead><tr><th>Маршрут</th><th>Разобрано</th><th>Замечания</th><th>Редактура</th><th>Время, мс</th><th>Токены</th></tr></thead><tbody>
+{% for r in benchmark.summary %}<tr><td>{{ r.provider }}</td><td>{{ r.evaluated }}/3</td><td>{{ r.errors if r.errors != none else "—" }}</td><td>{{ r.editor_hits if r.editor_hits != none else "—" }}/4</td><td>{{ r.latency_ms or "—" }} ({{ r.latency_ms_n }})</td><td>{{ r.tokens or "—" }} ({{ r.tokens_n }})</td></tr>{% endfor %}
+</tbody></table></div>
+{% for r in benchmark.records %}
+<details><summary>{{ r.case }} · {{ r.provider }} · {{ r.model or r.route }} · {{ r.status }}</summary>
+{% if r.indicators is defined %}{% set i=r.indicators %}
+<p>Сигналы стиля — {{ i.style_signals }}. Объём — {{ i.words }} слов, разделов — {{ i.sections }}. Абзацев с действиями — {{ i.actions }}, с развилками — {{ i.branches }}.</p>
+<p>Цитаты — {{ i.verified_quotes }}/{{ i.quotes }}. Спорных фраз — {{ i.unsupported }}, чисел без основания — {{ i.unverified_numbers }}. Вводные слова — {{ "%.1f"|format(i.filler_share * 100) }}%. Заголовок {{ "прошёл формальную проверку" if i.headline_ok else "требует проверки" }}.</p>{% endif %}
+<p>Длительность — {{ r.latency_ms|default("—") }} мс. Токены — {{ r.tokens or "—" }}.</p>
+</details>{% endfor %}
+{% else %}<p class="note">Реальных ответов облачных участников пока нет. Черновики и локальная Qwen в сравнение не входят.</p>{% endif %}
+<p>{% if benchmark.order %}Предпочтительный автор — {{ benchmark.order[0] }}, редактор — {{ benchmark.order[1] }}.{% else %}Данных для выбора автора и независимого редактора недостаточно.{% endif %}</p>
+<h3 id="usage">Запросы этого этапа</h3>
+<div class="scroll"><table><thead><tr><th>Провайдер</th><th>Маршрут</th><th>Доступ</th><th>Попытки</th><th>Ответы без ошибки</th><th>Токены</th></tr></thead><tbody>
+{% for r in providers %}<tr><td>{{ r.name }}</td><td>{{ r.route }}</td><td>{{ "разрешён" if r.enabled else "выключен" }}</td><td>{{ r.attempts }}</td><td>{{ r.ok }}</td><td>{{ r.tokens or "—" }}</td></tr>{% endfor %}
+</tbody></table></div>
+<small>По журналу Budget Guard, включая проверку каталога. Попытка записывается до запроса. Прочерк означает отсутствие данных. Остатки квот аккаунтов и биллинг здесь не отображаются.</small>
+</section>
+</main><footer><span>Только для локального ревью. Публикации нет.</span><a href="#top">Наверх ↑</a></footer>
+</body></html>
