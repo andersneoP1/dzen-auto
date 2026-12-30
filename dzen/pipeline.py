@@ -41,7 +41,7 @@ def produce(db: Connection, cfg: Settings, slot: str) -> None:
         if sum(writer.guard.enabled(n) for n in TEXT_PROVIDERS) < 2:
             raise Blocked("Нужно два бесплатных облачных провайдера")
     if not known and cfg.feeds:
-        results = scan(db, cfg.feeds)
+        results = scan(db, cfg.feeds, cfg)
         if (
             not results.get("feeds")
             and not db.execute("SELECT 1 FROM topics WHERE state='planned'").fetchone()

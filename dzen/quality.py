@@ -12,7 +12,7 @@ from rapidfuzz import fuzz
 from .editorial import article, encode, prepare, sources, valid_draft
 from .providers import Unavailable, Writer
 from .queue import Blocked
-from .research import morph, signature
+from .semantics import morph, signature
 
 MAX_REVISIONS = 2
 CLICHE = re.compile(

@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from sqlite3 import Connection, Row
 from typing import Any
+from urllib.parse import urlsplit
 
 from .providers import InvalidReply, Reply, Unavailable, Writer
 from .queue import Blocked
@@ -62,13 +63,34 @@ def article(db: Connection, aid: int) -> Row:
     return result
 
 
+def select_sources(db: Connection, tid: int) -> list[int]:
+    """Сначала приоритетные документы, по возможности с разных доменов."""
+    chosen = []
+    repeated = []
+    hosts = set()
+    for row in db.execute(
+        """SELECT id,url FROM sources WHERE topic_id=?
+            ORDER BY priority DESC,published DESC,id""",
+        (tid,),
+    ):
+        host = urlsplit(row["url"]).hostname
+        (repeated if host in hosts else chosen).append(row["id"])
+        hosts.add(host)
+        if len(chosen) == 3:
+            break
+    return (chosen + repeated)[:3]
+
+
 def sources(db: Connection, tid: int) -> list[dict[str, str]]:
+    frozen = db.execute("SELECT source_ids FROM articles WHERE topic_id=?", (tid,)).fetchone()
+    ids = json.loads(frozen[0]) if frozen and frozen[0] is not None else select_sources(db, tid)
     return [
         dict(row)
         for row in db.execute(
-            """SELECT url,substr(body,1,2500) AS body FROM sources
-        WHERE topic_id=? ORDER BY id LIMIT 3""",
-            (tid,),
+            """SELECT url,substr(body,1,2500) AS body
+        FROM sources s JOIN json_each(?) j ON s.id=j.value
+        WHERE topic_id=? ORDER BY j.key""",
+            (encode(ids), tid),
         )
     ]
 
@@ -109,9 +131,9 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
     tid = topic["id"]
     with db:
         db.execute(
-            """INSERT INTO articles(topic_id,format,demo) VALUES(?,?,?)
+            """INSERT INTO articles(topic_id,format,demo,source_ids) VALUES(?,?,?,?)
              ON CONFLICT(topic_id) DO NOTHING""",
-            (tid, FORMATS[topic["category"]], demo),
+            (tid, FORMATS[topic["category"]], demo, encode(select_sources(db, tid))),
         )
     aid = db.execute("SELECT id FROM articles WHERE topic_id=?", (tid,)).fetchone()[0]
     row = article(db, aid)
@@ -120,6 +142,8 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
     if row["state"] not in ("research", "noted", "outlined", "draft", "revision"):
         return aid
     refs = sources(db, tid)
+    if not refs:
+        raise Blocked("Нет сохранённых источников")
     ctx = {
         "topic": row["topic"],
         "category": row["category"],

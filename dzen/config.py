@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 
+from .privacy import PRIVATE
 from .queue import Blocked
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,9 @@ class Settings:
     demo: bool = False
     languagetool: bool = False
     cf_rights: bool = False
+    semantic: bool = False
+    primary_domains: tuple[str, ...] = ()
+    enrich: bool = False
     service_urls: dict[str, str] = field(default_factory=dict)
 
 
@@ -44,6 +48,7 @@ def service_url(cfg: Settings, category: str) -> str:
         or not parts.hostname
         or "." not in parts.hostname
         or parts.username is not None
+        or PRIVATE.search(url)
         or "\\" in url
         or any(c.isspace() for c in url)
     ):
@@ -80,6 +85,9 @@ def load(demo: bool = False) -> Settings:
         {name: value(name.upper() + "_API_KEY") for name in ("openrouter", "groq", "gemini")}
         | {"cloudflare": value("CF_API_TOKEN"), "account": value("CF_ACCOUNT_ID")},
         languagetool=value("DA_LANGUAGETOOL") == "1",
+        semantic=value("DA_SEMANTIC") == "1",
+        primary_domains=items("DA_PRIMARY_DOMAINS"),
+        enrich=value("DA_FETCH_FULL") == "1",
         service_urls={c: value(f"DA_{slug.upper()}_URL") for c, slug in SERVICES.items()},
         cf_rights=value("DA_CF_RIGHTS_CONFIRMED") == "1",
     )

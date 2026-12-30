@@ -94,9 +94,9 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
         aid = prepare(db, SampleWriter() if cfg.demo else Router(db, cfg), args.slot, demo=cfg.demo)
         print(aid, article(db, aid)["state"])
     elif cmd == "source":
-        print(collect(db, args.title, args.url))
+        print(collect(db, args.title, args.url, cfg))
     elif cmd == "scan":
-        results = scan(db, cfg.feeds)
+        results = scan(db, cfg.feeds, cfg)
         print(results)
         return int(not results.get("feeds"))
     elif cmd == "plan":

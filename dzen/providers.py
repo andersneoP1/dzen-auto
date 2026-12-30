@@ -10,6 +10,7 @@ from typing import Any, Protocol
 import httpx
 
 from .config import Settings
+from .privacy import PRIVATE
 from .queue import Blocked, Deferred
 
 
@@ -235,6 +236,8 @@ class Router:
             or not 1 <= len(prompt) <= 24000
         ):
             raise Blocked("Неизвестная задача или длина запроса")
+        if PRIVATE.search(prompt):
+            raise Blocked("В запросе обнаружены контактные данные или секретный параметр")
         route = ("ollama",) if task == "notes" else TEXT_PROVIDERS
         enabled = [n for n in route if n != exclude and self.guard.enabled(n)]
         if not enabled:
