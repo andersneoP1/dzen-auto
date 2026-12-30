@@ -1,5 +1,6 @@
 """Единственный сетевой маршрут для моделей. Квота списывается до запроса."""
 
+import base64
 import re
 import time
 from dataclasses import dataclass
@@ -96,9 +97,17 @@ def allowed(name: str, task: str, body: dict[str, Any]) -> bool:
         )
     if name == "ollama":
         return (
-            task == "notes"
+            task in ("notes", "inspect")
             and set(body) == {"model", "messages", "stream", "think", "options"}
             and body["model"] == CATALOG[name].model
+            and body["stream"] is False
+            and body["think"] is False
+            and body["options"] == {"num_ctx": 4096, "num_predict": 350}
+            and isinstance(body["messages"], list)
+            and len(body["messages"]) == 1
+            and isinstance(body["messages"][0], dict)
+            and set(body["messages"][0])
+            == ({"role", "content", "images"} if task == "inspect" else {"role", "content"})
         )
     if task not in TASKS:
         return False
@@ -306,7 +315,12 @@ class Router:
             raise Unavailable("Квота или ошибка сервиса", until=min(waits))
         raise InvalidReply("Неверная структура ответа провайдеров")
 
-    def _call(self, name: str, task: str, prompt: str) -> Reply:
+    def inspect(self, prompt: str, image: bytes) -> Reply:
+        if not image or len(image) > 16_000_000 or PRIVATE.search(prompt) or len(prompt) > 4000:
+            raise Blocked("Проверьте иллюстрацию и подпись")
+        return self._call("ollama", "inspect", prompt, image=image)
+
+    def _call(self, name: str, task: str, prompt: str, *, image: bytes | None = None) -> Reply:
         spec = CATALOG[name]
         key = self.guard.cfg.keys.get(name, "")
         headers = {}
@@ -325,6 +339,8 @@ class Router:
             }
         elif name == "ollama":
             body.update(stream=False, think=False, options={"num_ctx": 4096, "num_predict": 350})
+            if image is not None:
+                body["messages"][0]["images"] = [base64.b64encode(image).decode("ascii")]
         else:
             headers = {"Authorization": "Bearer " + key}
             body["max_completion_tokens" if name == "groq" else "max_tokens"] = 4096

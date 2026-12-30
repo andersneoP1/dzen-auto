@@ -1,4 +1,5 @@
 import base64
+import json
 from dataclasses import replace
 from pathlib import Path
 from sqlite3 import Connection
@@ -8,6 +9,7 @@ import pytest
 
 from dzen.config import Settings
 from dzen.demo import SampleWriter, seed
+from dzen.providers import Router
 from dzen.quality import process, verified
 from dzen.queue import Blocked
 from dzen.visuals import SAMPLE_DIR, attach, cloud, concepts, files, illustrate, optimize
@@ -65,3 +67,17 @@ def test_workers(db: Connection, tmp_path: Path) -> None:
         )
 
     assert cloud(db, replace(cfg, cf_rights=True), b, httpx.MockTransport(mock)) == b"example"
+
+
+def test_inspection_is_local_only(db: Connection, tmp_path: Path) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "127.0.0.1" and "authorization" not in request.headers
+        assert json.loads(request.content)["messages"][0]["images"]
+        assert not db.in_transaction
+        return httpx.Response(200, json={"message": {"content": "{}"}})
+
+    router = Router(db, Settings(tmp_path), httpx.MockTransport(respond))
+    assert router.inspect("Сверьте иллюстрацию", b"fixture").provider == "ollama"
+    assert db.execute("SELECT task FROM usage").fetchone()[0] == "inspect"
+    with pytest.raises(Blocked):
+        router.ask("inspect", "Неизвестный маршрут")
