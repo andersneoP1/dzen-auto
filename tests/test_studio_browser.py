@@ -1,5 +1,6 @@
 """Настоящий Chromium, без подключения к Студии и без доступа к буферу владельца."""
 
+import asyncio
 import json
 import os
 from dataclasses import replace
@@ -11,15 +12,24 @@ from sqlite3 import Connection
 import pytest
 from PIL import Image
 
+from dzen.automation import editions as ed
+from dzen.automation import releases as rel
+from dzen.automation import studio
+from dzen.automation.__main__ import arguments, execute
 from dzen.automation.adapters import reader
+from dzen.automation.settings import setting
+from dzen.automation.worker import step
 from dzen.config import Settings
 from dzen.pipeline import demo
 from dzen.publishing import Publisher, assemble
-from dzen.queue import Blocked
+from dzen.queue import Blocked, enqueue
 from dzen.studio import DzenPublisher, Mode, rehearsal
 from dzen.studio.check import check_original
 from dzen.studio.document import document
 from dzen.studio.publisher import draft_folder
+from tests.test_control import NOW, Chat
+from tests.test_control_paths import press
+from tests.test_releases import NOTE
 
 pytestmark = pytest.mark.skipif(
     find_spec("playwright") is None and not os.getenv("DZEN_REQUIRE_CHROMIUM"),
@@ -157,3 +167,54 @@ def test_copy_controls_in_chromium_with_stub_clipboard(db: Connection, tmp_path:
             assert all(b.text in plain for b in article.blocks if b.kind not in ("image", "quote"))
             assert "utm_content=" in rich and "utm_source=dzen" in rich
         browser.close()
+
+
+def test_telegram_to_chromium_then_separate_manual_handoff(db: Connection, tmp_path: Path):
+    cfg = Settings(tmp_path, demo=True)
+    demo(db, cfg)
+    ed.prepare(db, cfg, 1, at=NOW)
+    ed.decide(db, cfg, 1, 1, True, NOTE, at=NOW)
+    queued = rel.schedule_release(db, cfg, 1, 2, NOW + 7200, at=NOW)
+    chat = Chat(db, cfg)
+
+    async def click():
+        await chat.send("/start")
+        await press(chat, "pubs")
+        await press(chat, "card:1:pubs:0")
+        await press(chat, "rehearsal:1:3")
+        await press(chat, "localdraft:1:3")
+
+    asyncio.run(click())
+    assert not list(tmp_path.rglob("draft.json"))
+    setting(db, cfg, 1, "mode", "running")
+    assert step(db, cfg, at=NOW) == "done"
+    assert studio.checks(db, 1, 3)[0]["state"] == "done"
+    assert len(list(tmp_path.rglob("draft.json"))) == 1
+    assert ed.get(db, 1) == queued
+    assert step(db, cfg, at=NOW + 7199) == "idle"
+    assert step(db, cfg, at=NOW + 7200) == "handoff"
+    done = ed.get(db, 1)
+    assert done["adapter"] == "manual" and done["external_id"].startswith("local:")
+    assert done["url"] is done["published"] is None
+    assert not chat.transport.methods("sendDocument")
+    assert not db.execute("SELECT 1 FROM usage").fetchone()
+
+
+def test_studio_work_during_pause_is_scoped_to_rehearsals(db: Connection, tmp_path: Path):
+    cfg = Settings(tmp_path, demo=True)
+    demo(db, cfg)
+    source = ed.prepare(db, cfg, 1)
+    enqueue(db, "produce", "reserved", {"slot": "reserved"}, 1)
+    before = db.execute("SELECT * FROM jobs WHERE kind='produce'").fetchone()
+    parser = arguments()
+    check = parser.parse_args(["publisher", "1", "1", "--enqueue", "now"])
+    execute(check, db, cfg)
+    command = parser.parse_args(["studio-work"])
+    assert execute(command, db, cfg) == {"local_check": "done", "external_changes": False}
+    assert execute(command, db, cfg)["local_check"] == "idle"
+    assert before == db.execute("SELECT * FROM jobs WHERE kind='produce'").fetchone()
+    assert ed.get(db, 1) == source
+    assert not (tmp_path / "studio-drafts").exists()
+    setting(db, cfg, 1, "mode", "emergency")
+    with pytest.raises(Blocked, match="аварийную"):
+        execute(command, db, cfg)

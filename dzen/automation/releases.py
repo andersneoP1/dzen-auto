@@ -8,7 +8,8 @@ from sqlite3 import Connection, Row
 from ..config import Settings
 from ..publishing import Publisher, Receipt
 from ..queue import MOSCOW, Blocked
-from .adapters import ManualPublisher, TestPublisher, bundle
+from ..studio import DzenPublisher, Mode
+from .adapters import TestPublisher, bundle
 from .editions import expect, get, package, seconds, transition, verify_review
 from .settings import control, effective
 
@@ -169,7 +170,7 @@ def dispatch(
     if test:
         publisher = TestPublisher(db, row["approved_hash"], now)
     else:
-        publisher = ManualPublisher(row["approved_hash"])
+        publisher = DzenPublisher(Mode.MANUAL, approved_hash=row["approved_hash"])
     try:
         receipt = publisher.publish(current, media_root=cfg.home, scheduled_at=local(when))
         return finish(db, sending, receipt, now)
@@ -201,8 +202,9 @@ def reconcile(
                 )
         receipt = TestPublisher(db, row["approved_hash"]).lookup(current)
     elif row["adapter"] == "manual":
-        bundle(current, cfg.home, approved=True)
-        receipt = Receipt("local:" + row["pub_key"], "draft")
+        receipt = DzenPublisher(Mode.MANUAL, approved_hash=row["approved_hash"]).publish(
+            current, media_root=cfg.home, scheduled_at=local(row["due"]) if row["due"] else None
+        )
     else:
         raise Blocked("Неизвестный адаптер. Нужна ручная сверка")
     return finish(db, row, receipt, now)

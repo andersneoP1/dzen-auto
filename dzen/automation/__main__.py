@@ -11,8 +11,12 @@ from ..config import Settings, load
 from ..db import connect
 from ..queue import Blocked, Deferred
 from ..runtime.instance import Instance
+from ..runtime.snapshots import readonly
+from ..studio import Mode
+from ..studio.publisher import permitted
 from . import editions as ed
 from . import releases as rel
+from . import studio
 from .settings import effective
 
 
@@ -20,6 +24,9 @@ def arguments() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m dzen.automation", description="Пульт автора")
     parser.add_argument("--demo", action="store_true", help="Только локальные примеры")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser(
+        "studio-work", help="Выполнить одну локальную проверку из очереди без генерации"
+    )
     view = commands.add_parser("calendar")
     view.add_argument("--start", default="2000-01-01")
     view.add_argument("--end", default="2100-01-01")
@@ -36,6 +43,7 @@ def arguments() -> argparse.ArgumentParser:
         "queue",
         "unqueue",
         "handoff",
+        "publisher",
         "simulate",
         "recover",
         "studio",
@@ -54,6 +62,13 @@ def arguments() -> argparse.ArgumentParser:
             sub.add_argument("note", help="Авторский вклад, причина отказа или задание редактору")
         elif action == "queue":
             sub.add_argument("when", help="ГГГГ-ММ-ДД ЧЧ:ММ МСК или now")
+        elif action == "publisher":
+            sub.add_argument("--mode", type=Mode, choices=list(Mode), default=Mode.DRY_RUN)
+            sub.add_argument("--local-editor", action="store_true", help="DRAFT только в макете")
+            sub.add_argument(
+                "--enqueue", metavar="WHEN", help="Срок локальной проверки, МСК или now"
+            )
+            sub.add_argument("--simulate-at", metavar="WHEN", help="Имитация времени выхода, МСК")
         elif action == "studio":
             sub.add_argument(
                 "state", choices=["studio_draft", "processing", "scheduled", "blocked", "published"]
@@ -76,6 +91,8 @@ def output(row: Row) -> dict:
 
 def execute(args: argparse.Namespace, db: Connection, cfg: Settings) -> object:
     cmd = args.command
+    if cmd == "studio-work":
+        return {"local_check": studio.work_one(db, cfg) or "idle", "external_changes": False}
     if cmd == "calendar":
         return [
             output(row)
@@ -85,7 +102,11 @@ def execute(args: argparse.Namespace, db: Connection, cfg: Settings) -> object:
     if cmd == "prepare":
         return output(ed.prepare(db, cfg, aid))
     if cmd == "show":
-        return output(ed.get(db, aid))
+        row = ed.get(db, aid)
+        return {
+            **output(row),
+            "local_checks": [output(check) for check in studio.checks(db, aid, row["revision"])],
+        }
     if cmd == "history":
         return {
             name: [
@@ -116,6 +137,36 @@ def execute(args: argparse.Namespace, db: Connection, cfg: Settings) -> object:
         now = int(time.time())
         due = rel.parse_target(args.when, now) if cmd == "queue" else None
         row = rel.schedule_release(db, cfg, aid, rev, due, at=now)
+    elif cmd == "publisher":
+        now = int(time.time())
+        simulate_at = rel.parse_date(args.simulate_at) if args.simulate_at is not None else None
+        if args.enqueue is not None:
+            job = studio.plan(
+                db,
+                cfg,
+                aid,
+                rev,
+                args.mode,
+                local_editor=args.local_editor,
+                now=now,
+                due=rel.parse_target(args.enqueue, now),
+                simulate_at=simulate_at,
+            )
+            return {
+                "job": job["id"],
+                "state": job["state"],
+                "due": rel.local(job["due"]).isoformat(),
+            }
+        return studio.run(
+            db,
+            cfg,
+            aid,
+            rev,
+            args.mode,
+            local_editor=args.local_editor,
+            now=now,
+            simulate_at=simulate_at,
+        )
     elif cmd in ("handoff", "simulate"):
         row = rel.dispatch(db, cfg, aid, rev, test=cmd == "simulate")
         if row["state"] == "handoff":
@@ -144,11 +195,23 @@ def execute(args: argparse.Namespace, db: Connection, cfg: Settings) -> object:
 def main() -> int:
     args = arguments().parse_args()
     try:
+        if args.command == "publisher":
+            permitted(args.mode, local_editor=args.local_editor)
         cfg = load(args.demo)
-        lock = Instance(cfg.home) if args.command == "review" else nullcontext()
-        with lock, closing(connect(cfg.home)) as db:
+        lock = Instance(cfg.home) if args.command in ("review", "studio-work") else nullcontext()
+        read_only = (
+            args.command == "publisher" and args.mode in studio.LOCAL and args.enqueue is None
+        )
+        with (
+            lock,
+            closing(
+                readonly(cfg.home / "editor.sqlite3") if read_only else connect(cfg.home)
+            ) as db,
+        ):
             result = execute(args, db, effective(db, cfg))
             print(json.dumps(result, ensure_ascii=False, indent=2))
+            if args.command == "studio-work" and result["local_check"] not in ("done", "idle"):
+                return 1
         return 0
     except (Blocked, Deferred) as exc:
         print(str(exc) or "Повторите позже", file=sys.stderr)

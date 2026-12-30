@@ -5,11 +5,13 @@ from sqlite3 import Connection
 
 from ..automation import editions as ed
 from ..automation import releases as rel
+from ..automation import studio
 from ..automation.adapters import editor_text
 from ..automation.settings import control, effective, setting
 from ..config import SERVICES, Settings
 from ..editorial import MAX_SECTION_STEPS, MAX_SECTIONS, article
 from ..queue import Blocked, retry
+from ..studio import Mode
 from . import views as ui
 from .views import STATUS, Rows, Screen, date, excerpt
 
@@ -183,9 +185,15 @@ def job(db: Connection, job_id: int, index: int) -> Screen:
         actions.append(
             [("Повторить после исправления", f"retry:{job_id}:{row['attempts']}:{row['due']}")]
         )
+    label = ""
+    if row["kind"] == studio.JOB:
+        payload = json.loads(row["payload"])
+        label = f"Макет на компьютере · {payload['mode']} · без отправки в Дзен\n"
+        actions.append([("К статье", f"card:{payload['id']}")])
+    scheduled = row["due"] if row["kind"] == studio.JOB else row["scheduled"]
     return Screen(
-        f"Задание №{job_id} · {STATUS[row['state']]}\n"
-        f"План {date(row['scheduled'])} МСК\nДоступно {date(row['due'])} МСК\n"
+        f"{label}Задание №{job_id} · {STATUS[row['state']]}\n"
+        f"План {date(scheduled)} МСК\nДоступно {date(row['due'])} МСК\n"
         f"Попыток {row['attempts']}\nПричина · {row['error'] or '—'}",
         actions,
         f"jobs:{index}",
@@ -276,6 +284,20 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
         result.photo = (aid, args[1])
         return result
     rev = int(args[1])
+    if cmd in ("rehearsal", "dryrun", "localdraft"):
+        if cmd != "rehearsal":
+            local = cmd == "localdraft"
+            studio.plan(
+                db,
+                cfg,
+                aid,
+                rev,
+                Mode.DRAFT if local else Mode.DRY_RUN,
+                local_editor=local,
+                due=now,
+                now=now,
+            )
+        return ui.rehearsal(db, cfg, aid, rev)
     if cmd == "fields":
         return field_list(db, aid, rev, int(args[2]) if len(args) > 2 else 0)
     if cmd == "refresh":

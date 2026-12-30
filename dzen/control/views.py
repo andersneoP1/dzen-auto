@@ -5,11 +5,13 @@ from dataclasses import dataclass, field
 from sqlite3 import Connection
 
 from ..automation import editions as ed
+from ..automation import studio
 from ..automation.releases import PENDING, local
 from ..automation.settings import control, effective, preparation_warnings, quota
 from ..config import SERVICES, Settings, service_url
 from ..queue import Blocked
 from ..research import plan
+from ..studio import Mode
 
 Button = tuple[str, str]
 Rows = list[list[Button]]
@@ -131,7 +133,9 @@ def summary(db: Connection, cfg: Settings, now: int) -> Screen:
         FROM publications WHERE demo=?""",
         (int(today.timestamp()), cfg.demo),
     ).fetchone()
-    jobs = db.execute("SELECT state,count(*) FROM jobs GROUP BY state").fetchall()
+    jobs = db.execute(
+        "SELECT state,count(*) FROM jobs WHERE kind!=? GROUP BY state", (studio.JOB,)
+    ).fetchall()
     stats = (
         " · ".join(f"{STATUS[s]} {n}" for s, n in jobs if s not in ("done", "skipped"))
         or "Нет активных заданий"
@@ -154,7 +158,7 @@ def catalog(db: Connection, cfg: Settings, name: str, index: int) -> Screen:
         "articles": "Статьи",
         "images": "Изображения",
         "pubs": "Публикации · МСК",
-        "jobs": "Очередь подготовки · МСК",
+        "jobs": "Подготовка и локальные проверки · МСК",
         "topics": "Контент-план",
         "errors": "Журнал ошибок · МСК",
     }
@@ -169,9 +173,10 @@ def catalog(db: Connection, cfg: Settings, name: str, index: int) -> Screen:
             """SELECT * FROM jobs ORDER BY state='failed' DESC, state='running' DESC,
                state IN ('done','skipped'),due DESC,id DESC"""
         ):
+            prefix = "Макет · " if job["kind"] == studio.JOB else ""
             menu.append(
                 (
-                    f"{date(job['due'])} · {STATUS[job['state']]} · №{job['id']}",
+                    f"{prefix}{date(job['due'])} · {STATUS[job['state']]} · №{job['id']}",
                     f"job:{job['id']}:{index}",
                 )
             )
@@ -299,6 +304,8 @@ def card(db: Connection, cfg: Settings, aid: int, back: str = "articles") -> Scr
             actions[-1].append(("На доработку", f"ask:rewrite:{key}"))
     if status == "reviewed":
         actions.append([("Согласовать", f"ask:approve:{key}")])
+    if status in studio.CHECKABLE:
+        actions.append([("Проверить в макете", f"rehearsal:{key}")])
     if status in ed.EDITABLE | {"review"}:
         actions.append([("Отклонить", f"ask:reject:{key}")])
     if status in ("approved", "queued"):
@@ -316,6 +323,33 @@ def card(db: Connection, cfg: Settings, aid: int, back: str = "articles") -> Scr
             actions.append([("Сверить со Студией", f"studio:{key}")])
     actions.append([("История", f"history:{aid}:0"), ("Обновить", f"card:{aid}")])
     return Screen("\n".join(lines), actions, back)
+
+
+def rehearsal(db: Connection, cfg: Settings, aid: int, revision: int) -> Screen:
+    row = studio.current(db, cfg, aid, revision)
+    key = f"{aid}:{revision}"
+    lines = [
+        f"Локальная проверка · №{aid} · версия {row['version']}",
+        "Chromium проверит текст, оформление, обе картинки и ссылки без подключения к Студии. "
+        "Проверка оставляет согласование и календарь без изменений.",
+        "DRY_RUN удалит временные файлы. DRAFT сохранит макет на компьютере.",
+    ]
+    if control(db)["mode"] == "paused":
+        lines.append("Обработка на паузе. Задание дождётся запуска.")
+    saved = {job["mode"]: job for job in studio.checks(db, aid, revision)}
+    buttons: Rows = []
+    for mode, name, action in (
+        (Mode.DRY_RUN, "Проверить без сохранения", "dryrun"),
+        (Mode.DRAFT, "Сохранить локальный макет", "localdraft"),
+    ):
+        if job := saved.get(mode):
+            buttons.append(
+                [(f"{mode} · {STATUS[job['state']]} · №{job['id']}", f"job:{job['id']}:0")]
+            )
+        else:
+            buttons.append([(name, f"{action}:{key}")])
+    buttons.append([("Обновить", f"rehearsal:{key}")])
+    return Screen("\n\n".join(lines), buttons, f"card:{aid}")
 
 
 def settings(db: Connection, cfg: Settings) -> Screen:

@@ -7,6 +7,7 @@ from ..pipeline import produce
 from ..queue import Blocked, Deferred, schedule, work
 from . import editions as ed
 from . import releases as rel
+from . import studio
 from .settings import control, effective, error
 
 
@@ -52,10 +53,12 @@ def recheck(db: Connection, cfg: Settings, now: int) -> bool:
     return True
 
 
-def handle(db: Connection, cfg: Settings, kind: str, data: dict) -> None:
+def handle(db: Connection, cfg: Settings, kind: str, data: dict, *, at: int | None = None) -> None:
     if control(db)["mode"] != "running":
         raise Deferred("Обработка остановлена", delay=60)
-    if kind == "produce" and not cfg.demo:
+    if kind == studio.JOB:
+        studio.handle(db, cfg, data, at=at)
+    elif kind == "produce" and not cfg.demo:
         produce(db, cfg, data["slot"])
     elif kind == "check":
         if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
@@ -101,6 +104,19 @@ def step(db: Connection, base: Settings, *, at: int | None = None) -> str:
         return "recovery"
     if recheck(db, cfg, now):
         return "review"
+    if db.execute(
+        """SELECT 1 FROM jobs WHERE kind=? AND
+           ((state IN ('ready','waiting') AND due<=?) OR (state='running' AND lease<=?))""",
+        (studio.JOB, now, now),
+    ).fetchone():
+        result = work(
+            db,
+            lambda kind, data: handle(db, cfg, kind, data, at=at),
+            at,
+            only_kind=studio.JOB,
+        )
+        if result:
+            return result
     for row in db.execute(
         """SELECT article_id,revision,adapter FROM publications WHERE state='queued'
             AND due<=? AND demo=? ORDER BY due,article_id LIMIT 5""",
@@ -121,7 +137,7 @@ def step(db: Connection, base: Settings, *, at: int | None = None) -> str:
     schedule(db, cfg.daily, rel.local(now))
     result = work(
         db,
-        lambda kind, data: handle(db, cfg, kind, data),
+        lambda kind, data: handle(db, cfg, kind, data, at=at),
         at,
         interval=cfg.interval,
         daily=cfg.daily,

@@ -44,6 +44,11 @@ class PreviewServer(ThreadingHTTPServer):
 
 
 def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any]) -> None:
+    from .automation import studio
+
+    if kind == studio.JOB:
+        studio.handle(db, cfg, data)
+        return
     if kind == "produce":
         produce(db, cfg, data["slot"])
         return

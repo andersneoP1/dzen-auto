@@ -105,16 +105,37 @@ def next_release(now: int, completed: list[int], daily: int, interval: int) -> i
     return earliest
 
 
+def _take_ready(db: sqlite3.Connection, now: int, only_kind: str | None) -> sqlite3.Row | None:
+    return db.execute(
+        """UPDATE jobs SET state='running',attempts=attempts+1,lease=?
+       WHERE id=(SELECT id FROM jobs WHERE state IN ('ready','waiting') AND due<=?
+       AND (? IS NULL OR kind=?)
+       AND (kind!='produce' OR NOT EXISTS (
+           SELECT 1 FROM jobs WHERE kind='produce' AND state='running'))
+       ORDER BY due,id LIMIT 1) RETURNING *""",
+        (now + LEASE, now, only_kind, only_kind),
+    ).fetchone()
+
+
 def claim(
-    db: sqlite3.Connection, now: int, interval: int = MIN_INTERVAL, daily: int = 2
+    db: sqlite3.Connection,
+    now: int,
+    interval: int = MIN_INTERVAL,
+    daily: int = 2,
+    *,
+    only_kind: str | None = None,
 ) -> sqlite3.Row | None:
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
             """UPDATE jobs SET state=CASE WHEN attempts>=? THEN 'failed' ELSE 'ready' END,
-           error='Interrupted',lease=NULL WHERE state='running' AND lease<=?""",
-            (MAX_TRIES, now),
+           error='Interrupted',lease=NULL WHERE state='running' AND lease<=?
+           AND (? IS NULL OR kind=?)""",
+            (MAX_TRIES, now, only_kind, only_kind),
         )
+        if only_kind is not None and only_kind != "produce":
+            # Локальная проверка не сдвигает и не захватывает задания подготовки.
+            return _take_ready(db, now, only_kind)
         # Пропускаем только неначатые слоты. У сохранённой темы может идти доработка.
         db.execute(
             """UPDATE jobs SET state='skipped',error='MissedSlot'
@@ -134,14 +155,7 @@ def claim(
                WHERE kind='produce' AND state IN ('ready','waiting') AND due<=?""",
                 (earliest, now),
             )
-        return db.execute(
-            """UPDATE jobs SET state='running',attempts=attempts+1,lease=?
-           WHERE id=(SELECT id FROM jobs WHERE state IN ('ready','waiting') AND due<=?
-           AND (kind!='produce' OR NOT EXISTS (
-               SELECT 1 FROM jobs WHERE kind='produce' AND state='running'))
-           ORDER BY due,id LIMIT 1) RETURNING *""",
-            (now + LEASE, now),
-        ).fetchone()
+        return _take_ready(db, now, only_kind)
 
 
 def work(
@@ -151,11 +165,12 @@ def work(
     *,
     interval: int = MIN_INTERVAL,
     daily: int = 2,
+    only_kind: str | None = None,
 ) -> str | None:
     def clock() -> int:
         return int(time.time()) if now is None else now
 
-    job = claim(db, clock(), interval, daily)
+    job = claim(db, clock(), interval, daily, only_kind=only_kind)
     if job is None:
         return None
     state, error, due = "done", None, job["due"]
