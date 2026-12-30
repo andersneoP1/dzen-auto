@@ -1,0 +1,361 @@
+import asyncio
+import io
+import json
+from collections.abc import AsyncGenerator
+from pathlib import Path
+from sqlite3 import Connection
+from typing import Any
+from zipfile import ZipFile
+
+import pytest
+from aiogram import Bot
+from aiogram.client.session.base import BaseSession
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter
+from aiogram.methods import TelegramMethod
+from aiogram.types import Message, Update
+
+from dzen.automation import editions as ed
+from dzen.automation.releases import parse_date
+from dzen.automation.settings import control, effective, quota, setting
+from dzen.automation.worker import step
+from dzen.config import Settings, service_url
+from dzen.control.actions import route
+from dzen.control.bot import dispatcher
+from dzen.control.notifications import collect, deliver, notify, window
+from dzen.control.setup import Credentials, credentials, save
+from dzen.control.views import MENU
+from dzen.demo import seed
+from dzen.pipeline import demo
+from dzen.providers import BudgetGuard
+from dzen.queue import Blocked, enqueue, schedule
+
+OWNER = 712345
+BOT_ID = 12345678
+NOW = parse_date("2030-04-01 09:00")
+USER = {"id": OWNER, "first_name": "Автор", "is_bot": False}
+ROBOT = {"id": BOT_ID, "first_name": "Пульт", "is_bot": True}
+CHAT = {"id": OWNER, "type": "private"}
+TOKEN = str(BOT_ID) + ":" + "x" * 35
+
+
+def message(mid: int = 101) -> dict:
+    return {"message_id": mid, "date": NOW, "chat": CHAT, "from": ROBOT, "text": "Пульт"}
+
+
+class MockTelegram(BaseSession):
+    def __init__(self, db: Connection):
+        super().__init__()
+        self.db = db
+        self.calls: list[TelegramMethod] = []
+        self.fail: dict[str, str] = {}
+
+    async def close(self) -> None:
+        pass
+
+    async def stream_content(self, *args: Any, **kwargs: Any) -> AsyncGenerator[bytes]:
+        raise AssertionError("Скачивание из сети")
+        yield b""
+
+    async def make_request(
+        self, bot: Bot, method: TelegramMethod, timeout: int | None = None
+    ) -> Any:
+        assert not self.db.in_transaction
+        self.calls.append(method)
+        name = method.__api_method__
+        if name != "answerCallbackQuery":
+            assert method.chat_id == OWNER
+        failure = self.fail.pop(name, "")
+        if failure == "network":
+            raise TelegramNetworkError(method, "test-only")
+        if failure == "429":
+            raise TelegramRetryAfter(method, "test-only", retry_after=63)
+        if failure:
+            raise TelegramBadRequest(method, failure)
+        if name in ("sendMessage", "sendPhoto", "sendDocument"):
+            return Message.model_validate(message(100 + len(self.calls)))
+        return True
+
+    def methods(self, name: str) -> list:
+        return [v for v in self.calls if v.__api_method__ == name]
+
+
+class Chat:
+    def __init__(self, db: Connection, cfg: Settings):
+        self.transport = MockTelegram(db)
+        self.bot = Bot(TOKEN, session=self.transport)
+        self.now = NOW
+        self.dp = dispatcher(db, cfg, OWNER, clock=lambda: self.now)
+        self.uid = 0
+
+    async def send(
+        self,
+        value: str,
+        *,
+        click: bool = False,
+        uid: int | None = None,
+        sender: int = OWNER,
+        group: bool = False,
+        anchor: int = 101,
+    ) -> None:
+        self.uid += 1
+        person = USER | {"id": sender}
+        chat = {"id": -111, "type": "group"} if group else CHAT
+        if click:
+            data = {
+                "callback_query": {
+                    "id": str(self.uid),
+                    "from": person,
+                    "chat_instance": "test",
+                    "message": message(anchor) | {"chat": chat},
+                    "data": value,
+                }
+            }
+        else:
+            data = {"message": message(self.uid) | {"chat": chat, "from": person, "text": value}}
+        update = Update.model_validate({"update_id": uid or self.uid, **data})
+        await self.dp.feed_update(self.bot, update)
+
+    async def click(self, action: str) -> None:
+        await self.send(action, click=True)
+        for line in self.panel.reply_markup.inline_keyboard:
+            for button in line:
+                assert 1 <= len(button.callback_data.encode()) <= 64
+        assert len(self.panel.text.encode("utf-16-le")) <= 8192
+
+    @property
+    def panel(self) -> TelegramMethod:
+        return next(
+            v
+            for v in reversed(self.transport.calls)
+            if v.__api_method__ in ("sendMessage", "editMessageText")
+        )
+
+
+def test_aiogram_owner_navigation_single_message(db: Connection, tmp_path: Path) -> None:
+    cfg = Settings(tmp_path)
+    seed(db)
+    chat = Chat(db, cfg)
+
+    async def exercise() -> None:
+        await chat.send("/start", sender=OWNER + 1)
+        await chat.send("/start", group=True)
+        await chat.send("stop", click=True, sender=OWNER + 1)
+        await chat.send("stop", click=True, group=True)
+        assert not chat.transport.calls
+        await chat.send("/start")
+        assert "Пульт автора" in chat.panel.text
+        await chat.send("stop", click=True, anchor=42)
+        assert control(db)["mode"] == "paused"
+        for line in MENU[:-1]:
+            for label, action in line:
+                await chat.click(action)
+                assert chat.panel.text
+                assert chat.panel.reply_markup.inline_keyboard[-1][-1].callback_data == "home", (
+                    label
+                )
+                await chat.click("home")
+        await chat.click("topic:1:0")
+        await chat.click("hold:1:planned:0")
+        assert "Вернуть" in chat.panel.reply_markup.inline_keyboard[0][0].text
+        await chat.click("hold:1:held:0")
+        await chat.click("mode:1:running")
+        assert control(db)["mode"] == "running"
+        chat.transport.fail["answerCallbackQuery"] = "network"
+        await chat.click("stop")
+        assert control(db)["mode"] == "emergency"
+        await chat.click("mode:3:running")
+        assert control(db)["mode"] == "emergency"
+        await chat.click("mode:3:paused")
+        await chat.click("daily:4:3")
+        assert effective(db, cfg).daily == 3
+        await chat.click("ask:link:5:crm")
+        await chat.send("https://example.org/a?token=test")
+        assert not effective(db, cfg).service_urls
+        await chat.click("ask:link:5:crm")
+        await chat.send("https://example.org/lead")
+        assert service_url(effective(db, cfg), "CRM").endswith("/lead")
+        await chat.click("provider:6:gemini")
+        assert control(db)["revision"] == 6
+        await chat.send("/stop")
+        assert control(db)["mode"] == "emergency"
+        assert len(chat.transport.methods("sendMessage")) == 1
+        # Четыре чужих обновления, старое сообщение и первый /start не дают editMessageText.
+        edits = chat.transport.methods("editMessageText")
+        assert len(edits) == chat.uid - 6
+        assert {operation.message_id for operation in edits} == {101}
+        assert db.execute("SELECT COUNT(*) FROM control_errors").fetchone()[0] == 0
+
+    asyncio.run(exercise())
+
+
+def test_article_to_handoff_and_album(db: Connection, tmp_path: Path) -> None:
+    cfg = Settings(tmp_path, demo=True)
+    demo(db, cfg)
+    chat = Chat(db, cfg)
+
+    async def exercise() -> None:
+        await chat.send("/start")
+        await chat.click("articles")
+        await chat.click("card:1:articles:0")
+        await chat.click("prepare:1")
+        await chat.click("read:1:0")
+        assert "CRM" in chat.panel.text
+        await chat.click("read:1:1")
+        assert "utm_source=dzen" in chat.panel.text
+        await chat.click("media:1:0")
+        await chat.click("picture:1:cover:0")
+        await chat.click("picture:1:detail:0")
+        assert len(chat.transport.methods("sendPhoto")) == 1
+        assert len(chat.transport.methods("editMessageMedia")) == 1
+        await chat.click("fields:1:1")
+        await chat.click("fields:1:1:1")
+        await chat.click("ask:edit:1:1:title")
+        await chat.send("Как проверить передачу заявки между сайтом и CRM")
+        await chat.click("ask:edit:1:2:comment")
+        await chat.send("Сравните ответ формы с отметкой в карточке покупателя.")
+        assert "отметкой" in ed.get(db, 1)["draft"]
+        await chat.click("review:1:3")
+        assert step(db, cfg, at=NOW) == "paused"
+        await chat.click("mode:1:running")
+        assert step(db, cfg, at=NOW) == "review"
+        assert ed.get(db, 1)["state"] == "reviewed"
+        await chat.click("ask:approve:1:5")
+        await chat.send("Дополнен порядок проверки, сверены ссылки и изображения.")
+        assert ed.get(db, 1)["state"] == "approved"
+        await chat.click("ask:queue:1:6")
+        await chat.send("2030-04-01 14:00")
+        await chat.click("unqueue:1:7")
+        await chat.click("ask:queue:1:8")
+        await chat.send("2030-04-01 18:00")
+        await chat.click("handoff:1:9")
+        assert ed.get(db, 1)["state"] == "handoff"
+        await chat.click("pack:1:11")
+        document = chat.transport.methods("sendDocument")[0].document
+        with ZipFile(io.BytesIO(document.data)) as archive:
+            assert set(archive.namelist()) == {
+                "cover.webp",
+                "detail.webp",
+                "blocks.json",
+                "preview.html",
+                "article.txt",
+            }
+            assert "отметкой" in archive.read("article.txt").decode()
+        await chat.click("history:1:0")
+        await chat.click("prepare:2")
+        await chat.click("ask:reject:2:1")
+        await chat.send("Уточнить шаг проверки")
+        assert ed.get(db, 2)["state"] == "rejected"
+        await chat.click("ask:edit:2:2:1.1")
+        chat.now += 601
+        await chat.send("Ввод просрочен.")
+        assert ed.get(db, 2)["revision"] == 2
+        assert len(chat.transport.methods("sendMessage")) == 1
+        assert not db.execute("SELECT 1 FROM usage").fetchone()
+        assert not db.execute("SELECT 1 FROM control_errors").fetchone()
+
+    asyncio.run(exercise())
+
+
+def test_dedup_and_transport_failure(db: Connection, tmp_path: Path) -> None:
+    chat = Chat(db, Settings(tmp_path))
+
+    async def exercise() -> None:
+        await chat.send("/start")
+        await chat.send("stop", click=True, uid=100)
+        await chat.send("stop", click=True, uid=100)
+        assert control(db)["revision"] == 2
+        chat.transport.fail["editMessageText"] = "message is not modified"
+        await chat.send("/menu")
+        assert len(chat.transport.methods("sendMessage")) == 1
+        chat.transport.fail["editMessageText"] = "message to edit not found"
+        await chat.send("/menu")
+        assert len(chat.transport.methods("sendMessage")) == 2
+        chat.transport.fail["editMessageText"] = "network"
+        await chat.send("/status")
+        assert (
+            db.execute("SELECT error FROM control_errors").fetchone()[0] == "TelegramNetworkError"
+        )
+        await chat.send("/menu")
+        assert "Пульт" in chat.panel.text
+
+    asyncio.run(exercise())
+
+
+def test_reports_quota_and_retries(db: Connection, tmp_path: Path) -> None:
+    cfg = Settings(tmp_path, keys={"groq": "fixture"}, confirmed=frozenset({"groq"}))
+    assert window("month", NOW, True) == (parse_date("2030-03-01"), parse_date("2030-04-01"))
+    with db:
+        db.execute(
+            """INSERT INTO usage(provider,model,task,started,outcome,cooldown)
+            VALUES('groq','mock','write',?,'429',?)""",
+            (NOW - 1, NOW + 3600),
+        )
+    collect(db, cfg, NOW)
+    collect(db, cfg, NOW)
+    events = [r[0] for r in db.execute("SELECT event FROM notifications")]
+    assert len(events) == 4 and any(s.startswith("quota:groq") for s in events)
+    notify(db, "cost", "Тест СТОП", NOW)
+    chat = Chat(db, cfg)
+
+    async def exercise() -> None:
+        chat.transport.fail["sendMessage"] = "429"
+        assert not await deliver(db, chat.bot, OWNER, NOW)
+        assert not await deliver(db, chat.bot, OWNER, NOW + 62)
+        chat.transport.fail["sendMessage"] = "network"
+        assert not await deliver(db, chat.bot, OWNER, NOW + 63)
+        assert await deliver(db, chat.bot, OWNER, NOW + 64)
+        assert (
+            db.execute("SELECT count(*) FROM notifications WHERE state='sent'").fetchone()[0] == 1
+        )
+        assert TOKEN not in str(chat.transport.calls)
+
+    asyncio.run(exercise())
+
+
+def test_provider_permissions_and_schedule(db: Connection, tmp_path: Path) -> None:
+    from dzen.automation.releases import local
+
+    cfg = Settings(
+        tmp_path, keys={"groq": "fixture", "gemini": "old"}, confirmed=frozenset({"groq"})
+    )
+    guard = BudgetGuard(db, cfg)
+    assert guard.enabled("groq") and not guard.enabled("gemini")
+    with pytest.raises(Blocked):
+        setting(db, cfg, 1, "provider", "gemini")
+    setting(db, cfg, 1, "provider", "groq")
+    with pytest.raises(Blocked):
+        guard.reserve("groq", "write")
+    setting(db, cfg, 2, "provider", "groq")
+    assert guard.enabled("groq")
+    setting(db, cfg, 3, "mode", "emergency")
+    assert not guard.enabled("groq") and not guard.enabled("ollama")
+    assert len(quota(db, cfg, NOW)) >= 5
+    future = local(NOW)
+    schedule(db, 3, future)
+    setting(db, cfg, 4, "daily", "2")
+    assert db.execute("SELECT count(*) FROM jobs WHERE state='ready'").fetchone()[0] == 2
+    setting(db, cfg, 5, "daily", "3")
+    assert db.execute("SELECT count(*) FROM jobs WHERE state='ready'").fetchone()[0] == 3
+    for i in range(10):
+        enqueue(db, "check", f"test-{i}", {}, NOW + i)
+    assert "из 3" in route(db, cfg, "jobs:1", NOW).text
+    with db:
+        db.execute("UPDATE jobs SET state='failed',attempts=3 WHERE id=4")
+    route(db, cfg, f"retry:4:3:{NOW}", NOW)
+    with pytest.raises(Blocked):
+        route(db, cfg, f"retry:4:3:{NOW}", NOW)
+
+
+def test_config_without_wizard(tmp_path: Path) -> None:
+    path = tmp_path / "local" / "telegram.json"
+    with pytest.raises(Blocked):
+        credentials(path)
+    with pytest.raises(Blocked):
+        Credentials(0, TOKEN)
+    with pytest.raises(Blocked):
+        Credentials(OWNER, "bad")
+    original = Credentials(OWNER, TOKEN)
+    save(original, path)
+    assert credentials(path) == original
+    assert TOKEN not in repr(original)
+    assert json.loads(path.read_text())["owner"] == OWNER
