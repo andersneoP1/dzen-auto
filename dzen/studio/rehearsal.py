@@ -96,7 +96,12 @@ def verify_view(page: "Page", article: PreparedArticle, *, preview: bool, when: 
     label = when.replace("T", " ") if preview else when
     if page.locator("time").all_text_contents() != ([] if preview and not label else [label]):
         raise Blocked("Время макета расходится с переданным временем")
-    sizes = page.get_by_role("img").evaluate_all(
+    pictures = page.get_by_role("img")
+    if preview and pictures.evaluate_all(
+        'images => images.map(img => img.getAttribute("src"))'
+    ) != [i.role + ".webp" for i in article.images]:
+        raise Blocked("В просмотре перепутаны файлы обложки и иллюстрации")
+    sizes = pictures.evaluate_all(
         """images => Promise.all(images.map(async img => {
           await img.decode();
           return [img.alt, img.naturalWidth, img.naturalHeight, img.clientWidth > 0];
@@ -146,8 +151,9 @@ def save_shot(page: "Page", path: Path, *, full: bool) -> None:
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise Blocked("Проверьте путь для снимка")
     if not path.exists():
+        data = page.screenshot(full_page=full)
         with path.open("xb") as file:
-            file.write(page.screenshot(full_page=full))
+            file.write(data)
 
 
 def rehearse(
@@ -196,6 +202,7 @@ def rehearse(
             page.get_by_label("Открыть черновик").set_input_files([folder / k for k in FILES])
             page.get_by_role("status").filter(has_text="Открыт локальный черновик").wait_for()
             verify_view(page, article, preview=False, when=when)
+            check_links(page, article)
             page.goto((folder / "preview.html").resolve().as_uri())
             page.reload()
             verify_view(page, article, preview=True, when=when)

@@ -150,6 +150,8 @@ def test_modes_revision_and_emergency_fail_closed(db: Connection, ready: Setting
         {"fingerprint": "other"},
         {"demo": False},
         {"local_editor": False},
+        {"local_editor": "false"},
+        {"local_editor": 1},
     ):
         with pytest.raises(Blocked):
             studio.handle(db, ready, payload | replacement, at=NOW)
@@ -243,3 +245,20 @@ def test_cli_blocks_real_actions_before_opening_db(
         assert main() == 1
     error = capsys.readouterr().err
     assert "PUBLISH отключён" in error and "--local-editor" in error
+
+
+def test_failed_preflight_keeps_approved_queue_entry(
+    db: Connection, ready: Settings, monkeypatch: pytest.MonkeyPatch
+):
+    ed.decide(db, ready, 1, 1, True, NOTE, at=NOW)
+    queued = rel.schedule_release(db, ready, 1, 2, NOW, at=NOW)
+
+    def refuse(article, root):
+        assert not db.in_transaction
+        raise Blocked("Проверьте иллюстрации")
+
+    monkeypatch.setattr(rel, "validate", refuse)
+    with pytest.raises(Blocked, match="иллюстрации"):
+        rel.dispatch(db, ready, 1, 3, at=NOW)
+    assert ed.get(db, 1) == queued
+    assert not (ready.home / "handoff").exists()

@@ -9,6 +9,7 @@ from ..config import Settings
 from ..publishing import Publisher, Receipt
 from ..queue import MOSCOW, Blocked
 from ..studio import DzenPublisher, Mode
+from ..studio.document import validate
 from .adapters import TestPublisher, bundle
 from .editions import expect, get, package, seconds, transition, verify_review
 from .settings import control, effective
@@ -152,6 +153,9 @@ def dispatch(
         raise Blocked("Тест доступен только в демо при наступлении срока")
     check_approval(db, cfg, row)
     current = package(db, cfg, row)
+    if not test:
+        # Отказ до начала передачи оставляет возможность исправить комплект в очереди.
+        validate(current, cfg.home)
     when = max(row["due"], now)
     with db:
         db.execute("BEGIN IMMEDIATE")

@@ -58,6 +58,7 @@ def test_no_silent_substitution_of_materials(tmp_path: Path, prepared: PreparedA
         replace(prepared, key="../outside"),
         replace(prepared, schema_version=3),
         replace(prepared, title="Ссылка https://example.org"),
+        replace(prepared, title="Ссылка WWW.example.org"),
         replace(prepared, title="x" * 141),
         replace(prepared, description="private@example.org"),
         replace(prepared, images=(first,)),
@@ -114,3 +115,16 @@ def test_interrupted_staging_and_exclusive_writer(
     with pytest.raises(KeyboardInterrupt):
         publisher.publish(prepared, media_root=tmp_path, scheduled_at=None)
     assert not target.exists() and not list(target.parent.rglob("draft.json"))
+
+
+def test_failed_capture_does_not_leave_empty_file(tmp_path: Path):
+    from dzen.studio.rehearsal import save_shot
+
+    class LostPage:
+        def screenshot(self, **kw):
+            raise TimeoutError
+
+    shot = tmp_path / "desktop.png"
+    with pytest.raises(TimeoutError):
+        save_shot(LostPage(), shot, full=True)
+    assert not shot.exists()

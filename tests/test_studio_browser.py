@@ -105,6 +105,47 @@ def test_read_only_rehearsal_does_not_prepare_an_edition(
         check_original(tmp_path, 1, demo=False, screenshots=False)
 
 
+def test_reopen_after_simulated_time_without_creating_a_second_draft(
+    db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cfg = Settings(tmp_path, demo=True)
+    demo(db, cfg)
+    original = ed.prepare(db, cfg, 1, at=NOW)
+    when = NOW + 7200
+
+    def run(now: int, scheduled: int):
+        return studio.run(
+            db, cfg, 1, 1, Mode.DRAFT, local_editor=True, now=now, simulate_at=scheduled
+        )
+
+    first = run(NOW, when)
+    monkeypatch.setattr(rehearsal, "enter", lambda *a: pytest.fail("Повторное создание"))
+    assert run(when + 1, when) == first
+    with pytest.raises(Blocked, match="отличается"):
+        run(when + 1, when + 7200)
+    assert len(list(tmp_path.rglob("draft.json"))) == 1
+    assert ed.get(db, 1) == original
+    assert not rel.calendar(db, NOW, NOW + rel.YEAR)
+
+
+def test_swapped_preview_images_fail_even_if_sizes_match(
+    db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cfg = Settings(tmp_path, demo=True)
+    demo(db, cfg)
+    article = assemble(db, cfg, 1)
+
+    def swapped(*args, **kwargs):
+        return reader(*args, **kwargs).replace(b'src="cover.webp"', b'src="detail.webp"')
+
+    monkeypatch.setattr(rehearsal, "reader", swapped)
+    with pytest.raises(Blocked, match="перепутаны"):
+        DzenPublisher(Mode.DRAFT, local_editor=True).publish(
+            article, media_root=tmp_path, scheduled_at=None
+        )
+    assert not draft_folder(tmp_path, article).exists()
+
+
 def test_changed_editor_stops_before_save(
     db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

@@ -15,11 +15,15 @@ from ..queue import MOSCOW, Blocked
 from ..visuals import LICENSES
 
 
-def schedule_text(when: datetime | None, now: int) -> str:
+def schedule_text(when: datetime | None, now: int, *, reopening: bool = False) -> str:
     """Только имитация настройки «Опубликовать позже». Очередь имеет собственный срок."""
     if when is None:
         return ""
-    if when.utcoffset() is None or not 3600 <= when.timestamp() - now <= 365 * 86400:
+    # Повторное чтение уже сохранённого макета допустимо и после указанной даты.
+    # При этом сверка JSON и HTML по-прежнему требует точного совпадения времени.
+    if when.utcoffset() is None or (
+        not reopening and not 3600 <= when.timestamp() - now <= 365 * 86400
+    ):
         raise Blocked("Для макета задайте время с часовым поясом от часа до 365 дней вперёд")
     return when.astimezone(MOSCOW).isoformat(timespec="seconds")[:19]
 
@@ -35,6 +39,7 @@ def validate(article: PreparedArticle, root: Path) -> dict[str, bytes]:
         or article.article_id <= 0
         or article.schema_version not in (1, 2)
         or not article.title.strip()
+        or "www." in article.title.casefold()
         or not article.description.strip()
         or any(
             PRIVATE.search(value)

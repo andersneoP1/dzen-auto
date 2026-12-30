@@ -25,7 +25,7 @@ class Mode(StrEnum):
 def permitted(mode: Mode, *, local_editor: bool) -> None:
     if mode == Mode.PUBLISH:
         raise Blocked("PUBLISH отключён. Нет подтверждённого способа и допуска на публикацию")
-    if mode == Mode.DRAFT and not local_editor:
+    if mode == Mode.DRAFT and local_editor is not True:
         raise Blocked("Запись в Студию не подтверждена. Для макета явно выберите --local-editor")
     if mode not in (Mode.DRY_RUN, Mode.DRAFT, Mode.MANUAL) or (
         mode == Mode.MANUAL and local_editor
@@ -60,8 +60,8 @@ class DzenPublisher:
                 article, media_root=media_root, scheduled_at=scheduled_at
             )
         images = validate(article, media_root)
-        when = schedule_text(scheduled_at, seconds(self.now))
         if self.mode == Mode.DRY_RUN:
+            when = schedule_text(scheduled_at, seconds(self.now))
             with TemporaryDirectory() as temp:
                 rehearse(article, images, when, Path(temp), create=True)
             return Receipt("dry-run:" + article.key, "dry_run")
@@ -75,7 +75,9 @@ class DzenPublisher:
             raise Blocked("Каталог макета должен находиться в рабочей папке")
         # Два запуска с одной версией не могут одновременно начать создание.
         with Instance(target.parent, "local-editor"):
-            if target.exists():
+            saved = target.exists()
+            when = schedule_text(scheduled_at, seconds(self.now), reopening=saved)
+            if saved:
                 rehearse(article, images, when, target, create=False, shots=shots)
             else:
                 with TemporaryDirectory(dir=target.parent) as temp:

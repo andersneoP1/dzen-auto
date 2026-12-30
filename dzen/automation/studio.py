@@ -102,7 +102,8 @@ def run(
     row = current(db, cfg, aid, revision)
     ed.verify_review(db, cfg, row)
     article = ed.package(db, cfg, row)
-    check_time(db, cfg, aid, simulate_at, now)
+    if mode != Mode.DRAFT or not draft_folder(cfg.home, article).exists():
+        check_time(db, cfg, aid, simulate_at, now)
     when = rel.local(simulate_at) if simulate_at is not None else None
     publisher = DzenPublisher(mode, local_editor=local_editor, now=now)
     receipt = publisher.publish(article, media_root=cfg.home, scheduled_at=when)
