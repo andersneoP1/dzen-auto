@@ -64,8 +64,14 @@ def activity(db: Connection, cfg: Settings, start: int, end: int) -> list[dict]:
     items = []
     for row in db.execute(
         """SELECT a.id,a.created,a.format,a.author,a.model,a.reviewer,a.reviewer_model,
-            a.state accepted_state,t.category,t.title topic,p.state,p.published,p.pub_key,p.url
+            a.state accepted_state,t.category,t.title topic,p.state,p.published,p.pub_key,p.url,
+            e.version,e.contributor,e.writer,e.writer_model,r.provider AS copy_reviewer,
+            r.model AS copy_reviewer_model
             FROM articles a JOIN topics t ON a.topic_id=t.id LEFT JOIN publications p ON a.id=p.article_id
+            LEFT JOIN editions e ON e.article_id=p.article_id AND e.version=p.version
+            LEFT JOIN edition_reviews r ON r.id=(
+               SELECT max(rr.id) FROM edition_reviews rr
+               WHERE rr.article_id=e.article_id AND rr.version=e.version)
             WHERE a.demo=? ORDER BY a.id""",
         (cfg.demo,),
     ):
@@ -90,6 +96,20 @@ def activity(db: Connection, cfg: Settings, start: int, end: int) -> list[dict]:
             )
         }
         item.update(
+            edition=(
+                dict(
+                    version=row["version"],
+                    contributor=row["contributor"],
+                    author=row["writer"],
+                    model=row["writer_model"],
+                    reviewer=row["copy_reviewer"]
+                    or (row["reviewer"] if row["version"] == 1 else None),
+                    reviewer_model=row["copy_reviewer_model"]
+                    or (row["reviewer_model"] if row["version"] == 1 else None),
+                )
+                if row["version"]
+                else None
+            ),
             created=int(created),
             accepted=int(created and row["accepted_state"] == "accepted"),
             rejected=int(created and row["accepted_state"] == "rejected"),

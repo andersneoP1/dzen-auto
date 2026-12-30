@@ -187,10 +187,14 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
         return ui.summary(db, cfg, now)
     if cmd in ("articles", "images", "pubs", "topics", "jobs", "errors"):
         return ui.catalog(db, cfg, cmd, int(args[0]) if args else 0)
-    if cmd == "stats":
-        from .notifications import report_screen
+    if cmd in ("stats", "detail"):
+        from .notifications import detail_screen, report_screen
 
-        return report_screen(db, cfg, args[0] if args else "day", now)
+        period = args[0] if args else "day"
+        previous = len(args) > 1 and args[1] == "1"
+        if cmd == "detail":
+            return detail_screen(db, cfg, period, now, previous, args[2], int(args[3]))
+        return report_screen(db, cfg, period, now, previous)
     if cmd == "quota":
         return ui.providers(db, base, now)
     if cmd == "power":

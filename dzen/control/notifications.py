@@ -5,18 +5,99 @@ from sqlite3 import Connection
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramRetryAfter
 
-from ..analytics.reporting import digest
+from ..analytics.reporting import digest, report, window
 from ..automation.releases import local
 from ..automation.settings import control, error, quota
 from ..config import Settings
-from .views import STATUS, Screen, date
+from .views import STATUS, Screen, date, excerpt, segment
 
 
-def report_screen(db: Connection, cfg: Settings, period: str, now: int) -> Screen:
+def report_screen(
+    db: Connection, cfg: Settings, period: str, now: int, previous: bool = False
+) -> Screen:
+    key = f"{period}:{int(previous)}"
     return Screen(
-        digest(db, cfg, period, now),
-        [[("День", "stats:day"), ("Неделя", "stats:week"), ("Месяц", "stats:month")]],
+        digest(db, cfg, period, now, previous),
+        [
+            [
+                (name, f"stats:{unit}:{int(previous)}")
+                for name, unit in (("День", "day"), ("Неделя", "week"), ("Месяц", "month"))
+            ],
+            [
+                (
+                    "Текущий период" if previous else "Прошлый период",
+                    f"stats:{period}:{int(not previous)}",
+                )
+            ],
+            [("Рубрики и форматы", f"detail:{key}:groups:0"), ("Темы", f"detail:{key}:topics:0")],
+            [("Качество", f"detail:{key}:quality:0"), ("Запросы", f"detail:{key}:models:0")],
+        ],
     )
+
+
+def detail_screen(
+    db: Connection, cfg: Settings, period: str, now: int, previous: bool, group: str, index: int
+) -> Screen:
+    data = report(db, cfg, period, now, previous)
+    start, end = window(period, now, previous)
+    labels = {
+        "groups": "Рубрики и форматы",
+        "topics": "Темы",
+        "quality": "Проверки качества",
+        "models": "Запросы моделей",
+    }
+    lines = [labels[group], f"{local(start):%d.%m.%Y} — {local(end - 1):%d.%m.%Y} МСК"]
+    if cfg.demo:
+        lines.append("Учебные данные")
+
+    def metric(row: dict, field: str) -> str:
+        return "н/д" if row[field] is None else str(row[field])
+
+    if group == "groups":
+        for label, field in (("Рубрики", "by_category"), ("Форматы", "by_format")):
+            lines.append("\n" + label)
+            for name, total in data[field].items():
+                lines.append(
+                    f"{name} · создано {total['created']} · вышло {total['published']}\n"
+                    f"Визиты {metric(total, 'visits')} · целевые {metric(total, 'conversions')} · заявки {metric(total, 'leads')}"
+                )
+            if not data[field]:
+                lines.append("Нет материалов за период")
+    if group == "topics":
+        lines.append("Доля целевых визитов рассчитана по совпадающим дням наблюдения.")
+        for row in data["topics"]:
+            value = row["conversion_rate"]
+            pct = "н/д" if value is None else f"{value:.1%}".replace(".", ",")
+            lines.append(f"\n№{row['id']} · {excerpt(row['topic'], 94)}")
+            lines.append(
+                f"Визиты {metric(row, 'visits')} · целевые {metric(row, 'conversions')} ({pct}) · заявки {metric(row, 'leads')}"
+            )
+        if not data["topics"]:
+            lines.append("Нет материалов за период")
+    if group == "quality":
+        for label, field in (
+            ("Первичная проверка", "checks"),
+            ("Версии автора", "edition_reviews"),
+        ):
+            quality = data["quality"][field]
+            lines.append(
+                f"\n{label}\nПринято {quality['approved']} · возвращено {quality['returned']}"
+            )
+            lines.extend(
+                f"{count} × {excerpt(reason, 130)}" for reason, count in quality["reasons"].items()
+            )
+        lines.append(f"\nОтклонено автором {sum(data['quality']['author_rejections'].values())}")
+    if group == "models":
+        for row in data["requests"]:
+            source = f" · {row['scope']}" if row["scope"] else ""
+            lines.append(
+                f"\n{row['provider']} · {row['model']}{source}\n"
+                f"{row['task']} · {row['outcome']} · запросов {row['calls']} · токенов по ответам {row['tokens']}"
+            )
+        if not data["requests"]:
+            lines.append("Запросов за период нет")
+    key = f"{period}:{int(previous)}"
+    return segment("\n".join(lines), index, f"detail:{key}:{group}", f"stats:{key}")
 
 
 def notify(db: Connection, key: str, body: str, now: int) -> None:

@@ -361,3 +361,163 @@ def test_config_without_wizard(tmp_path: Path) -> None:
     assert credentials(path) == original
     assert TOKEN not in repr(original)
     assert json.loads(path.read_text())["owner"] == OWNER
+
+
+def test_worker_owner_studio_and_utm_in_one_flow(
+    db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Рабочие ветви кода, но только временная БД, учебные права и ложные транспорты."""
+    import base64
+    import socket
+    from urllib.parse import parse_qsl, urlsplit
+
+    import httpx
+
+    from dzen.analytics.reporting import report
+    from dzen.analytics.traffic import import_rows
+    from dzen.demo import SampleWriter
+    from dzen.editorial import article, encode
+    from dzen.visuals import SAMPLE_DIR
+
+    def offline(*args: object, **kwargs: object) -> None:
+        pytest.fail("Запрос за пределами теста")
+
+    cfg = Settings(
+        tmp_path,
+        contact_url="https://example.org/contact",
+        cf_rights=True,
+        keys={"cloudflare": "test", "openrouter": "test", "gemini": "test", "account": "a" * 32},
+        confirmed=frozenset({"cloudflare", "openrouter", "gemini"}),
+    )
+    seed(db)
+    chat = Chat(db, cfg)
+    monkeypatch.setattr("dzen.providers.time.time", lambda: chat.now)
+    calls = []
+
+    def mock(req: httpx.Request) -> httpx.Response:
+        assert not db.in_transaction
+        pending = db.execute("SELECT provider,task FROM usage WHERE outcome='reserved'").fetchall()
+        assert len(pending) == 1
+        provider, task = pending[0]
+        calls.append(task)
+        data = json.loads(req.content)
+        if provider == "ollama":
+            obj = {"message": {"content": "Проверить поля."}}
+        elif provider == "cloudflare":
+            raw = (SAMPLE_DIR / f"crm-{task}.webp").read_bytes()
+            obj = {"success": True, "result": {"image": base64.b64encode(raw).decode()}}
+        elif provider == "openrouter":
+            prompt = data["messages"][0]["content"]
+            if task == "revise":
+                context = json.loads(prompt.split("\nДАННЫЕ\n")[1])
+                assert "статус" in context["feedback"]["issues"][0]
+                text = encode(
+                    ed.revised(
+                        context["previous"],
+                        "title",
+                        "Как проверить передачу заявки между сайтом и CRM",
+                    )
+                )
+            else:
+                text = SampleWriter().ask(task, prompt).text
+            obj = {"choices": [{"message": {"content": text}}], "model": "example/writer:free"}
+        else:
+            assert provider == "gemini" and task == "review"
+            if calls.count("review") == 2:
+                return httpx.Response(429, headers={"retry-after": "120"})
+            text = encode({"approved": True, "unsupported": [], "issues": []})
+            obj = {
+                "candidates": [{"content": {"parts": [{"text": text}]}}],
+                "modelVersion": "review-test",
+            }
+        return httpx.Response(200, json=obj)
+
+    client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: client(**(kw | {"transport": httpx.MockTransport(mock)}))
+    )
+
+    async def exercise() -> None:
+        # Windows создаёт внутреннюю пару сокетов при запуске asyncio.
+        monkeypatch.setattr(socket, "getaddrinfo", offline)
+        monkeypatch.setattr(socket.socket, "connect", offline)
+        await chat.send("/start")
+        await chat.click("mode:1:running")
+        assert step(db, cfg, at=chat.now) == "done"
+        first = article(db, 1)
+        assert ed.get(db, 1)["state"] == "reviewed"
+        await chat.click("card:1")
+        await chat.click("ask:rewrite:1:1")
+        await chat.send("Уточнить статус заявки в CRM")
+        assert ed.get(db, 1)["rewrite_note"]
+        assert step(db, cfg, at=chat.now) == "review"
+        assert ed.get(db, 1)["version"] == 2
+        assert step(db, cfg, at=chat.now) == "review"
+        assert db.execute("SELECT due FROM review_wait").fetchone()[0] == NOW + 120
+        chat.now += 119
+        assert step(db, cfg, at=chat.now) == "idle"
+        assert calls.count("review") == 2
+        chat.now += 1
+        assert step(db, cfg, at=chat.now) == "review"
+        assert ed.get(db, 1)["state"] == "reviewed"
+        assert not db.execute("SELECT * FROM review_wait").fetchone()
+        assert article(db, 1) == first
+        await chat.click("ask:approve:1:4")
+        await chat.send("Уточнён порядок сверки, проверены изображения и переход.")
+        await chat.click("ask:queue:1:5")
+        await chat.send("2030-04-01 10:30")
+        chat.now = parse_date("2030-04-01 10:30")
+        assert step(db, cfg, at=chat.now - 1) == "idle"
+        assert step(db, cfg, at=chat.now) == "handoff"
+        assert step(db, cfg, at=chat.now) == "idle"
+        await chat.click("pack:1:8")
+        assert len(chat.transport.methods("sendDocument")) == 1
+        assert report(db, cfg, "day", chat.now)["totals"]["published"] == 0
+        await chat.click("studio:1:8")
+        await chat.click("confirm:1:8:studio_draft")
+        await chat.click("ask:scheduled:1:9")
+        await chat.send("2030-04-01 12:00")
+        assert ed.get(db, 1)["state"] == "scheduled"
+        chat.now = parse_date("2030-04-01 12:01")
+        await chat.click("ask:published:1:10")
+        await chat.send("2030-04-01 12:00 https://dzen.ru/a/MockOnly01?test=1")
+        pub = ed.get(db, 1)
+        assert pub["state"] == "published" and pub["url"] == "https://dzen.ru/a/MockOnly01"
+        utm = dict(parse_qsl(urlsplit(pub["target"]).query))
+        rows = [utm | {"date": "2030-04-01", "visits": 5, "conversions": 1}]
+        assert import_rows(db, cfg, rows, chat.now) == 2
+        assert import_rows(db, cfg, rows, chat.now) == 0
+        summary = report(db, cfg, "day", chat.now)
+        assert summary["totals"]["published"] == 1 and summary["totals"]["leads"] is None
+        assert summary["topics"][0]["edition"]["version"] == 2
+        assert summary["topics"][0]["edition"]["reviewer"] == "gemini"
+        assert summary["topics"][0]["edition"]["model"] == "example/writer:free"
+        await chat.click("stats")
+        assert "визиты 5" in chat.panel.text
+        assert "Подтверждено в Дзене 1" in chat.panel.text
+        for group, term in (
+            ("groups", "CRM"),
+            ("topics", "20,0%"),
+            ("quality", "Версии автора"),
+            ("models", "429"),
+        ):
+            await chat.click(f"detail:day:0:{group}:0")
+            assert term in chat.panel.text
+            assert chat.panel.reply_markup.inline_keyboard[-1][0].callback_data == "stats:day:0"
+        await chat.click("stats:month:1")
+        assert "01.03.2030" in chat.panel.text and "Подтверждено в Дзене 0" in chat.panel.text
+        assert len(chat.transport.methods("sendMessage")) == 1
+        assert not db.execute("SELECT * FROM control_errors").fetchone()
+        assert calls == [
+            "notes",
+            "outline",
+            "write",
+            "review",
+            "cover",
+            "detail",
+            "revise",
+            "review",
+            "review",
+        ]
+
+    asyncio.run(exercise())
