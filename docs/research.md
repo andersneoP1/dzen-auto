@@ -7,7 +7,7 @@
 | [Gemini API](https://ai.google.dev/gemini-api/docs/pricing) | gemini-3.1-flash-lite, generateContent. Только проект Free без подключённого [биллинга](https://ai.google.dev/gemini-api/docs/billing). Учитывайте возможное использование данных поставщиком |
 | [OpenRouter](https://openrouter.ai/docs/guides/routing/routers/free-router) | openrouter/free выбирает из бесплатных моделей. Дополнительный [предел цены маршрута](https://openrouter.ai/docs/guides/routing/provider-selection) задаёт нули. Конкретная модель может меняться |
 | [Groq](https://console.groq.com/docs/rate-limits) | Для openai/gpt-oss-20b таблица Free указывает 10 запросов в минуту и 100 в сутки. Отдельно ограничены токены. Только организация Free |
-| [Ollama](https://docs.ollama.com/api/chat) | Локальный HTTP и явный тег Qwen, только вспомогательные вопросы |
+| [Ollama](https://docs.ollama.com/api/chat) | Локальный HTTP и явный тег Qwen для вопросов и сверки одного кадра за запрос |
 | [Codex](https://developers.openai.com/codex/) | Встроенная облачная генерация изображений в доступной включённой квоте с ручным импортом. Бесплатный REST-доступ к подписке со стороны фонового процесса **UNVERIFIED**. Отдельный платный API не используется |
 | [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) | Бесплатные 10 000 нейронов в день общие для аккаунта. На платном плане возможны списания. Для [FLUX.1 schnell](https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/) права на конкретное изображение проверяются отдельно |
 | [Дзен](DZEN_PUBLISHING.md) | Исследованы Студия, API, партнёрские программы, автоматизация редактора, синхробот и правила для авторов |
