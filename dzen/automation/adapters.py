@@ -1,5 +1,6 @@
 """Локальная передача автору и строго демонстрационный Publisher."""
 
+import base64
 import hashlib
 import json
 from dataclasses import dataclass
@@ -70,15 +71,42 @@ def materials(article: PreparedArticle, root: Path) -> dict[str, bytes]:
     return result
 
 
+def reader(article: PreparedArticle, *, mock: bool, when: str = "") -> bytes:
+    """Локальный HTML. В буфер пишет только встроенный обработчик нажатия."""
+    script = Path(__file__).with_name("copy.js").read_text(encoding="utf-8")
+    return (
+        TEMPLATES.get_template("reader.html")
+        .render(
+            article=article,
+            images={i.role: i for i in article.images},
+            mock=mock,
+            when=when,
+            sample=urlsplit(article.blocks[-1].url).hostname == "example.org",
+            script=script,
+            script_hash=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode(),
+        )
+        .encode()
+    )
+
+
+def original_preview(article: PreparedArticle, approved: bool) -> bytes:
+    return (
+        TEMPLATES.get_template("transfer.html")
+        .render(
+            article=article,
+            images={i.role: i for i in article.images},
+            stage="Согласовано для переноса" if approved else "Предпросмотр без допуска",
+        )
+        .encode()
+    )
+
+
 def bundle(article: PreparedArticle, root: Path, *, approved: bool = False) -> Path:
     """Сборка в отдельной папке. Уже переданный или исправленный вручную каталог не затираем."""
     data = materials(article, root)
-    html = TEMPLATES.get_template("transfer.html").render(
-        article=article,
-        images={i.role: i for i in article.images},
-        stage="Согласовано для переноса" if approved else "Предпросмотр без допуска",
+    data["preview.html"] = (
+        reader(article, mock=False) if approved else original_preview(article, False)
     )
-    data["preview.html"] = html.encode()
     data["article.txt"] = editor_text(article).encode()
     manifest = json.loads(article.json_text())
     for image in manifest["images"]:
@@ -100,6 +128,16 @@ def bundle(article: PreparedArticle, root: Path, *, approved: bool = False) -> P
             except OSError:
                 if not target.exists():
                     raise
+    # Оставляем старые пакеты побайтно неизменными, включая исходный просмотр 008–013.
+    preview = target / "preview.html"
+    if (
+        approved
+        and not target.is_symlink()
+        and not preview.is_symlink()
+        and preview.is_file()
+        and preview.read_bytes() == (legacy := original_preview(article, True))
+    ):
+        data["preview.html"] = legacy
     if (
         not target.is_dir()
         or target.is_symlink()

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-{{ script_hash }}'; base-uri 'none'; form-action 'none'">
+<title>{{ article.title }} · Dzen Auto</title>
+<style>
+  *{box-sizing:border-box}
+  :root{font:16px/1.5 system-ui,sans-serif;color:#1b2826;--accent:#086655;--line:#dce4df;--muted:#52645f}
+  body{margin:0;overflow-wrap:anywhere}
+  header{border-bottom:1px solid var(--line);margin-bottom:2.6rem}
+  header div,main{width:min(1080px,91%);margin:auto}
+  header div{min-height:4.3rem;display:flex;align-items:center;gap:1rem;flex-wrap:wrap;padding:.8rem 0}
+  header b{font-size:1.13rem;letter-spacing:-.04em}header b span{color:var(--accent)}
+  header small{font-weight:550;color:var(--muted);margin-left:auto}
+  main{display:grid;grid-template-columns:minmax(0,1fr) 268px;gap:clamp(2rem,6vw,5.25rem);padding-bottom:5rem}
+  article{font:1.22rem/1.68 Georgia,serif}
+  h1,h2,aside,figcaption,details,footer{font-family:system-ui,sans-serif}
+  h1{font-size:clamp(2rem,3.8vw,3rem);line-height:1.1;letter-spacing:-.04em;margin:0 0 1.25rem;text-wrap:balance}
+  h2{font-size:clamp(1.38rem,2.4vw,1.85rem);line-height:1.2;letter-spacing:-.025em;margin:2.45rem 0 1rem}
+  p,ul{margin:0 0 1.2rem}ul{padding-left:1.5rem}li+li{margin-top:.7rem}li::marker{color:var(--accent)}
+  .lead{font:1.24rem/1.52 system-ui,sans-serif;color:#425650}
+  figure{margin:1.8rem 0 2rem}img{width:100%;height:auto;display:block;border-radius:4px}
+  figcaption{font-size:.92rem;line-height:1.47;color:var(--muted);margin-top:.65rem}
+  blockquote{margin:1.65rem 0;border-left:3px solid var(--accent);padding-left:1.2rem}
+  blockquote a{font:600 .93rem system-ui;display:block;width:fit-content;margin-top:.35rem}
+  a,summary{color:var(--accent);text-underline-offset:.2em}summary{cursor:pointer;font-weight:600}
+  a:hover{text-decoration-thickness:2px}
+  .cta{margin-top:2rem;font:600 1.08rem/1.55 system-ui}
+  aside{align-self:start;position:sticky;top:1.25rem;font-size:.94rem;color:var(--muted)}
+  aside h2{font-size:1.24rem;margin:.5rem 0 .65rem;color:#1b2826}
+  .state{display:flex;align-items:center;gap:.45rem;color:var(--accent);font-weight:650;font-size:.84rem}
+  .state::before{content:"";width:.55rem;height:.55rem;background:var(--accent);border-radius:50%}
+  button{font:600 .93rem system-ui;border:1px solid #c8d6d1;color:#154e43;background:#fff;border-radius:7px;
+         width:100%;padding:.68rem;cursor:pointer;margin-bottom:.5rem}
+  button.primary{background:var(--accent);border-color:var(--accent);color:white}
+  button:hover{box-shadow:0 0 0 2px #c5dbd3}
+  :focus-visible{outline:3px solid #ca7a19;outline-offset:3px}
+  output{display:block;color:var(--accent);min-height:1.6em}
+  hr,footer{border:0;border-top:1px solid var(--line);margin:1rem 0}
+  aside p{margin:0 0 1rem}.note{font-size:.89rem}
+  .notice{color:#8e4a0b;background:#fff4df;padding:.7rem .85rem;border-radius:6px}
+  details,footer{font-size:.97rem}footer{margin-top:2rem;padding-top:1rem;color:var(--muted)}
+  code{font-size:.92em}time{font-variant-numeric:tabular-nums}
+  @media(max-width:850px){
+    main{display:flex;flex-direction:column;max-width:680px;gap:1.5rem}
+    aside{position:static;width:100%;border-top:1px solid var(--line);padding-top:1.5rem}
+    header{margin-bottom:1.6rem}header div{gap:.3rem 1rem}article{font-size:1.12rem}
+    .lead{font-size:1.08rem}figure{margin:1.2rem 0}h2{margin-top:1.9rem}
+  }
+  @media(max-width:490px){header small{margin-left:0;width:100%}}
+  @media print{main{display:block}aside{display:none}figure,blockquote{break-inside:avoid}h2{break-after:avoid}}
+</style>
+</head>
+<body>
+<header><div><b>Dzen <span>Auto</span></b>
+<small>{{ "Локальный макет · без отправки" if mock else "Ручной перенос · у автора" }}{% if article.demo %} · Демо{% endif %}</small>
+</div></header>
+<main>
+<section>
+<article>
+<h1>{{ article.title }}</h1>
+<p class="lead">{{ article.description }}</p>
+{% for block in article.blocks %}
+{% if block.kind == 'heading' %}<h2>{{ block.text }}</h2>
+{% elif block.kind == 'paragraph' %}<p>{{ block.text }}</p>
+{% elif block.kind == 'list_item' %}
+{% if loop.first or loop.previtem.kind != 'list_item' %}<ul>{% endif %}
+<li>{{ block.text }}</li>
+{% if loop.last or loop.nextitem.kind != 'list_item' %}</ul>{% endif %}
+{% elif block.kind == 'quote' and article.schema_version == 1 %}<blockquote><span>{{ block.text }}</span> <a rel="noreferrer" href="{{ block.url }}">Источник</a></blockquote>
+{% elif block.kind == 'cta' %}<p class="cta"><a rel="noreferrer" href="{{ block.url }}">{{ block.text }}</a></p>
+{% elif block.kind == 'image' %}
+{% set image = images[block.role] %}
+<figure data-role="{{ image.role }}"><img src="{{ image.role }}.webp" width="{{ image.width }}" height="{{ image.height }}" alt="{{ image.alt }}">
+<figcaption>{{ image.alt }}</figcaption></figure>
+{% endif %}
+{% endfor %}
+</article>
+{% if article.schema_version == 2 %}
+<details><summary>Источники и точные выдержки для сверки</summary>
+{% for block in article.blocks if block.kind == "quote" %}<blockquote><span>{{ block.text }}</span> <a rel="noreferrer" href="{{ block.url }}">Источник</a></blockquote>{% endfor %}
+</details>
+{% endif %}
+<footer>Проверьте авторский вклад, права на изображения и уместность ссылки. После переноса заново откройте черновик в Студии и сверьте оформление.</footer>
+</section>
+<aside aria-label="Ручная передача">
+<div class="state">{{ "Только на этом компьютере" if mock else "Версия согласована" }}</div>
+<h2>Перенос в Студию</h2>
+<p>{{ "Макет не создаёт материал в Дзене." if mock else "Файлы готовы для ручной вставки." }} Сначала проверьте, нет ли статьи в черновиках.</p>
+{% if when %}<p class="note">Имитация времени выхода<br><time datetime="{{ when }}+03:00">{{ when.replace("T", " ") }}</time> МСК</p>{% endif %}
+{% if sample %}<p class="notice">Тестовый адрес example.org. Перед переносом настройте адрес услуги и согласуйте новую версию.</p>{% endif %}
+<button type="button" data-copy="title">Скопировать заголовок</button>
+<button type="button" class="primary" data-copy="body">Скопировать текст</button>
+<button type="button" data-copy="url">Скопировать ссылку с UTM</button>
+<output aria-live="polite"></output>
+<hr>
+<p class="note">Замените две пометки в тексте файлами из этой папки. Вставьте подписи под изображениями.</p>
+{% for role in ("cover", "detail") %}
+<button type="button" data-copy="{{ role }}">Подпись к {{ role }}.webp</button>
+{% endfor %}
+<p class="note">Первый кадр предназначен для обложки. Проверьте выбор в интерфейсе Дзена отдельно.</p>
+</aside>
+</main>
+<script>{{ script | safe }}</script>
+</body>
+</html>
