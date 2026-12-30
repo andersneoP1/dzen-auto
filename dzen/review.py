@@ -1,5 +1,6 @@
 """Автономный просмотр серии и ZIP по явному перечню файлов."""
 
+import hashlib
 import json
 import re
 import tempfile
@@ -36,6 +37,28 @@ def public_text(cfg: Settings, text: str) -> None:
         raise Blocked("В выгрузке обнаружены закрытые данные")
 
 
+def observations(cfg: Settings, records: list[dict]) -> dict[str, str]:
+    """Литературная оценка привязана к конкретным замерам и не влияет на отбор."""
+    path = cfg.home / FOLDER / "observations.json"
+    if not records or not path.is_file() or path.is_symlink():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(data, dict)
+        or data.get("digest") != hashlib.sha256(encode(records).encode()).hexdigest()
+    ):
+        return {}
+    notes = data.get("notes")
+    if (
+        not isinstance(notes, dict)
+        or not set(notes) <= {r["provider"] for r in records}
+        or any(not isinstance(s, str) or not 1 <= len(s) <= 900 for s in notes.values())
+    ):
+        raise Blocked("Проверьте редакторские заметки к сравнению")
+    public_text(cfg, encode(notes))
+    return notes
+
+
 def make_entry(
     db: Connection, cfg: Settings, item: Assignment, index: int, bundle: dict[str, bytes]
 ) -> dict[str, Any]:
@@ -69,10 +92,21 @@ def make_entry(
         accepted = verified(db, aid)
         if accepted["author"] not in TEXT_PROVIDERS or accepted["reviewer"] not in TEXT_PROVIDERS:
             raise Blocked("Проверьте происхождение текста")
+        edit = db.execute(
+            """SELECT contributor,edited_hash FROM editorial_edits
+               WHERE article_id=? AND revision=?""",
+            (aid, accepted["revisions"]),
+        ).fetchone()
+        if edit and edit["edited_hash"] != hashlib.sha256(accepted["draft"].encode()).hexdigest():
+            raise Blocked("Изменился отпечаток редакторской правки")
         post.update(
             approved=True,
             author=accepted["author"],
+            model=accepted["model"],
+            contributor=edit["contributor"] if edit else None,
             reviewer=accepted["reviewer"],
+            reviewer_model=accepted["reviewer_model"],
+            reviews=accepted["revisions"] + 1,
             draft=json.loads(accepted["draft"]),
         )
         for role, (asset, path) in files(db, cfg, aid).items():
@@ -218,7 +252,9 @@ def snapshot(
         counts=counts,
         providers=providers,
         usage=usage,
-        benchmark=dict(summary=summary, records=records, order=order),
+        benchmark=dict(
+            summary=summary, records=records, order=order, notes=observations(cfg, records)
+        ),
         articles=posts,
         reasons=reasons,
         retry=retry,

@@ -111,3 +111,24 @@ def test_quota_wait_and_reopen(
     assert calls == ["api.groq.com"]
     assert db.execute("SELECT count(*) FROM usage").fetchone()[0] == 1
     assert db.execute("SELECT count(*) FROM trials").fetchone()[0] == 1
+
+
+def test_observations_require_matching_measurements(pinned: Settings) -> None:
+    import hashlib
+
+    from dzen.editorial import encode
+    from dzen.review import observations
+
+    file = pinned.home / FOLDER / "observations.json"
+    file.parent.mkdir()
+    records = [{"provider": "groq", "tokens": 120}]
+    digest = hashlib.sha256(encode(records).encode()).hexdigest()
+    notes = {"groq": "Есть условный пример."}
+    file.write_text(encode(dict(digest=digest, notes=notes)), encoding="utf-8")
+    assert observations(pinned, records) == notes
+    assert observations(pinned, []) == {}
+    assert observations(pinned, [records[0] | {"tokens": 121}]) == {}
+    for data in ({"groq": "test@example.com"}, {"unknown": "Текст"}):
+        file.write_text(encode(dict(digest=digest, notes=data)), encoding="utf-8")
+        with pytest.raises(Blocked):
+            observations(pinned, records)
