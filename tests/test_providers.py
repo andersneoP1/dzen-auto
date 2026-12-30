@@ -76,6 +76,12 @@ def test_review_format_does_not_change_experiment_or_price(db: Connection, tmp_p
     router.ask("review", "Контрольные фрагменты")
     router.ask("review", "Статья", exclude="groq")
     assert "response_format" not in seen[0]
+    assert "reasoning" not in seen[0] and seen[1]["reasoning"] == {"effort": "low"}
+    assert seen[0]["max_tokens"] == 4096 and seen[1]["max_tokens"] == 8192
+    with pytest.raises(Blocked):
+        router.guard.post(
+            "openrouter", "write", CATALOG["openrouter"].url, {}, seen[0] | {"max_tokens": 8192}
+        )
     assert seen[0]["provider"] == seen[1]["provider"]
     assert not seen[1]["provider"]["allow_fallbacks"]
     schema = seen[1]["response_format"]["json_schema"]
@@ -87,6 +93,23 @@ def test_review_format_does_not_change_experiment_or_price(db: Connection, tmp_p
     schema["schema"]["required"].remove("issues")
     with pytest.raises(Blocked):
         router.guard.post("openrouter", "review", CATALOG["openrouter"].url, {}, seen[1])
+
+
+def test_incomplete_answer_still_consumes_reported_tokens(db: Connection, tmp_path: Path) -> None:
+    from dzen.providers import InvalidReply
+
+    def mock(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": None}}], "usage": {"total_tokens": 123}}
+        )
+
+    router = Router(db, configured(tmp_path), httpx.MockTransport(mock), order=("openrouter",))
+    with pytest.raises(InvalidReply):
+        router.ask("review", "Текст", exclude="groq")
+    assert tuple(db.execute("SELECT outcome,tokens FROM usage").fetchone()) == (
+        "invalid_schema",
+        123,
+    )
 
 
 def test_only_local_notes(db: Connection, tmp_path: Path) -> None:

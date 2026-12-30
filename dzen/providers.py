@@ -74,6 +74,7 @@ TASKS = {"outline", "write", "review", "revise", "probe"}
 # Выпуск из пяти материалов. При 1024×1024 и четырёх шагах FLUX.1 schnell
 # расчёт для 16 кадров составляет 921,6 нейрона из 10 000 на Workers Free.
 SERIES_CF_ATTEMPTS = 16
+REVIEW_TOKENS = 8192
 INSPECTION_SCHEMA = {
     "type": "object",
     "properties": {"matched": {"type": "boolean"}, "artifacts": {"type": "boolean"}},
@@ -157,11 +158,17 @@ def allowed(name: str, task: str, body: dict[str, Any]) -> bool:
     if name == "openrouter":
         fields = {"model", "messages", "max_tokens", "provider"}
         if "response_format" in body:
-            if task != "review" or body["response_format"] != REVIEW_FORMAT:
+            if (
+                task != "review"
+                or body["response_format"] != REVIEW_FORMAT
+                or body.get("reasoning") != {"effort": "low"}
+            ):
                 return False
-            fields.add("response_format")
+            fields.update(("response_format", "reasoning"))
         return (
-            set(body) == fields and body["provider"] == free_route() and body["max_tokens"] == 4096
+            set(body) == fields
+            and body["provider"] == free_route()
+            and body["max_tokens"] == (REVIEW_TOKENS if "response_format" in body else 4096)
         )
     fields = {"model", "messages", "max_completion_tokens"}
     if "response_format" in body:
@@ -413,10 +420,13 @@ class Router:
             if name == "openrouter":
                 body["provider"] = free_route()
                 if editorial_review:
+                    body["max_tokens"] = REVIEW_TOKENS
                     body["response_format"] = REVIEW_FORMAT
+                    body["reasoning"] = {"effort": "low"}
             elif name == "groq" and task != "probe" and "json" in prompt.lower():
                 body.update(response_format={"type": "json_object"}, reasoning_effort="low")
         req, out = self.guard.post(name, task, spec.url, headers, body, self.transport)
+        tokens = 0
         try:
             if name == "gemini":
                 content = out["candidates"][0]["content"]["parts"][-1]["text"]
@@ -425,8 +435,8 @@ class Router:
                 content = out["message"]["content"]
                 tokens = out.get("prompt_eval_count", 0) + out.get("eval_count", 0)
             else:
-                content = out["choices"][0]["message"]["content"]
                 tokens = out.get("usage", {}).get("total_tokens", 0)
+                content = out["choices"][0]["message"]["content"]
             if (
                 not isinstance(content, str)
                 or not content.strip()
@@ -435,7 +445,11 @@ class Router:
             ):
                 raise ValueError
         except (IndexError, KeyError, AttributeError, TypeError, ValueError):
-            self.guard.finish(req, "invalid_schema")
+            self.guard.finish(
+                req,
+                "invalid_schema",
+                tokens if type(tokens) is int and 0 <= tokens <= 10_000_000 else 0,
+            )
             raise InvalidReply from None
         reported = out.get("model") or out.get("modelVersion")
         if not isinstance(reported, str) or not re.fullmatch(
