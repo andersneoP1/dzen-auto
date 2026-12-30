@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlsplit
 from ..config import SERVICES, Settings, service_url
 from ..editorial import encode
 from ..privacy import PRIVATE
-from ..providers import CATALOG
+from ..providers import CATALOG, Router
 from ..queue import Blocked
 from .editions import clean_input
 
@@ -41,6 +41,42 @@ def configured(cfg: Settings, name: str) -> bool:
     ):
         return False
     return name in cfg.confirmed and bool(cfg.keys.get(name, "").strip())
+
+
+def preparation_warnings(db: Connection, cfg: Settings) -> list[str]:
+    """Проверка локальных условий без расхода квоты. Передачу готовых версий не запрещает."""
+    if cfg.demo:
+        return []
+    if db.execute("SELECT 1 FROM usage WHERE outcome='budget_violation' LIMIT 1").fetchone():
+        return ["Сработала блокировка расходов. Проверьте тариф и историю запросов."]
+    if control(db)["mode"] == "emergency":
+        return ["Действует аварийная остановка."]
+    active = effective(db, cfg)
+    router = Router(db, active)
+    result = []
+    if not router.can_pair():
+        result.append("Нет разрешённой пары автора и независимого рецензента.")
+    if (
+        not active.feeds
+        and not db.execute(
+            """SELECT 1 FROM topics WHERE state='planned'
+           OR (state='assigned' AND slot NOT LIKE 'task-007.2-%')"""
+        ).fetchone()
+    ):
+        result.append("Добавьте открытые источники или настройте ленты.")
+    missing = []
+    for category in SERVICES:
+        try:
+            service_url(active, category)
+        except Blocked:
+            missing.append(category)
+    if missing:
+        result.append("Нужны адреса услуг · " + ", ".join(missing))
+    if not router.guard.enabled("cloudflare"):
+        result.append("Для изображений потребуется ручной импорт из облака.")
+    if active.inspect_visuals and not router.guard.enabled("ollama"):
+        result.append("Для сверки иллюстраций включите локальную Ollama.")
+    return result
 
 
 def setting(db: Connection, cfg: Settings, revision: int, key: str, value: str) -> Row:

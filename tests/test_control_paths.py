@@ -207,3 +207,56 @@ def test_cli_retry_preserves_assigned_slot(db: Connection, tmp_path: Path) -> No
     job = db.execute("SELECT * FROM jobs").fetchone()
     assert job["scheduled"] == old and job["state"] == "ready"
     assert claim(db, job["due"], cfg.interval, cfg.daily)["id"] == job["id"]
+
+
+def test_summary_and_diagnostics_distinguish_local_health_from_readiness(
+    db: Connection, tmp_path: Path
+) -> None:
+    from dataclasses import replace
+
+    from dzen.automation.settings import preparation_warnings
+    from dzen.runtime.diagnostics import health
+
+    cfg = Settings(tmp_path)
+    data = health(cfg, True)
+    assert data["ok"] and data["network"] == "not_probed"
+    warnings = data["preparation_warnings"]
+    assert len(warnings) == 4
+    chat = Chat(db, cfg)
+    asyncio.run(chat.send("/status"))
+    assert all(w in chat.panel.text for w in warnings)
+    cfg = replace(
+        cfg,
+        contact_url="https://example.org/training",
+        feeds=("https://example.org/rss",),
+        confirmed=frozenset({"gemini", "groq", "cloudflare"}),
+        keys={"gemini": "fixture", "groq": "fixture", "cloudflare": "fixture", "account": "a" * 32},
+        cf_rights=True,
+        inspect_visuals=True,
+    )
+    assert not preparation_warnings(db, cfg)
+    setting(db, cfg, 1, "provider", "groq")
+    setting(db, cfg, 2, "provider", "ollama")
+    issues = preparation_warnings(db, cfg)
+    assert len(issues) == 2 and "пары" in issues[0] and "Ollama" in issues[1]
+    assert not db.execute("SELECT 1 FROM usage").fetchone()
+    assert not preparation_warnings(db, Settings(tmp_path, demo=True))
+
+
+def test_studio_draft_blocks_until_checked_and_appears_in_diagnostics(
+    db: Connection, tmp_path: Path
+) -> None:
+    from dzen.automation import releases as rel
+    from dzen.runtime.diagnostics import health
+
+    cfg = fixture_live(db, tmp_path)
+    ed.prepare(db, cfg, 1, at=NOW)
+    ed.decide(db, cfg, 1, 1, True, "Проверил текст и размещение учебного примера", at=NOW)
+    rel.schedule_release(db, cfg, 1, 2, NOW + 3600, at=NOW)
+    rel.dispatch(db, cfg, 1, 3, at=NOW)
+    rel.verify_studio(db, cfg, 1, 5, "studio_draft", checked=True, at=NOW)
+    assert health(cfg, at=NOW)["unresolved"] == 0
+    assert health(cfg, at=NOW + 3600)["unresolved"] == 1
+    assert health(Settings(tmp_path, demo=True), at=NOW + 3600)["unresolved"] == 0
+    collect(db, Settings(tmp_path, demo=True), NOW + 3600)
+    assert not db.execute("SELECT 1 FROM notifications WHERE event LIKE 'release:%'").fetchone()

@@ -177,13 +177,13 @@ def collect(db: Connection, cfg: Settings, now: int) -> None:
             now,
         )
     for row in db.execute(
-        """SELECT * FROM publications WHERE
+        """SELECT * FROM publications WHERE demo=? AND
                         (state IN ('uncertain','changes','reviewed','handoff') OR
                         (state IN ('queued','scheduled','processing','studio_draft') AND due<=?))
                         AND NOT EXISTS (SELECT 1 FROM notifications n
                             WHERE n.event='release:'||publications.article_id||':'||publications.revision)
                         ORDER BY updated DESC LIMIT 15""",
-        (now,),
+        (cfg.demo, now),
     ).fetchall():
         notify(
             db,

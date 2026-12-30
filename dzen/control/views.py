@@ -6,7 +6,7 @@ from sqlite3 import Connection
 
 from ..automation import editions as ed
 from ..automation.releases import PENDING, local
-from ..automation.settings import control, effective, quota
+from ..automation.settings import control, effective, preparation_warnings, quota
 from ..config import SERVICES, Settings, service_url
 from ..queue import Blocked
 from ..research import plan
@@ -136,11 +136,15 @@ def summary(db: Connection, cfg: Settings, now: int) -> Screen:
         " · ".join(f"{STATUS[s]} {n}" for s, n in jobs if s not in ("done", "skipped"))
         or "Нет активных заданий"
     )
-    next_item = db.execute("SELECT min(due) FROM publications WHERE state='queued'").fetchone()[0]
+    next_item = db.execute(
+        "SELECT min(due) FROM publications WHERE state='queued' AND demo=?", (cfg.demo,)
+    ).fetchone()[0]
+    warnings = preparation_warnings(db, cfg)
+    advice = "\n\nПеред подготовкой\n" + "\n".join(warnings) if warnings else ""
     return Screen(
         f"Сводка · {date(now)} МСК\n{STATUS[control(db)['mode']]}\n\n"
         f"На согласовании {counts[0]}\nВ календаре {counts[1]} · ближний выпуск {date(next_item)}\n"
-        f"Сверить со Студией {counts[3]}\nПодтверждено за сегодня {counts[2]}\n\nПодготовка\n{stats}",
+        f"Сверить со Студией {counts[3]}\nПодтверждено за сегодня {counts[2]}\n\nПодготовка\n{stats}{advice}",
         [[("К статьям", "articles"), ("Очередь", "jobs")], [("Обновить", "summary")]],
     )
 

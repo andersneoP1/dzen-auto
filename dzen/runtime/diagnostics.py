@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from ..automation.settings import control, effective, quota
+from ..automation.settings import control, effective, preparation_warnings, quota
 from ..config import SERVICES, Settings, service_url
 from ..db import versions
 from ..queue import Blocked
@@ -77,9 +77,9 @@ def health(cfg: Settings, deep: bool = False, *, at: int | None = None) -> dict[
                 "SELECT count(*) FROM jobs WHERE state='running' AND lease<=?", (now,)
             ).fetchone()[0]
             data["unresolved"] = db.execute(
-                """SELECT count(*) FROM publications WHERE
-              state IN ('uncertain','sending') OR (state IN ('processing','scheduled','handoff') AND due<=?)""",
-                (now,),
+                """SELECT count(*) FROM publications WHERE demo=? AND (
+              state IN ('uncertain','sending') OR (state IN ('processing','scheduled','handoff','studio_draft') AND due<=?))""",
+                (cfg.demo, now),
             ).fetchone()[0]
             data["delivery_errors"] = db.execute(
                 "SELECT count(*) FROM notifications WHERE state='failed'"
@@ -88,6 +88,7 @@ def health(cfg: Settings, deep: bool = False, *, at: int | None = None) -> dict[
                 db.execute("SELECT 1 FROM usage WHERE outcome='budget_violation'").fetchone()
             )
             if deep:
+                data["preparation_warnings"] = preparation_warnings(db, cfg)
                 data["quotas"] = quota(db, cfg, now)
                 data["network"] = "not_probed"
                 data["publication"] = "manual"
@@ -96,7 +97,7 @@ def health(cfg: Settings, deep: bool = False, *, at: int | None = None) -> dict[
 
                 for category in SERVICES:
                     try:
-                        service_url(effective(db, cfg), category)
+                        service_url(active_cfg, category)
                         links[category] = "configured"
                     except Blocked:
                         links[category] = "missing"
