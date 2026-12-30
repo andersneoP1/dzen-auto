@@ -178,6 +178,13 @@ def attach(
                 height,
             ),
         )
+        db.execute(
+            """UPDATE jobs SET due=0 WHERE state='waiting' AND kind='produce'
+                AND error='AwaitingImages' AND json_extract(payload,'$.slot')=(
+                    SELECT slot FROM topics WHERE id=?)
+                AND (SELECT count(*) FROM assets WHERE article_id=?)=2""",
+            (row["topic_id"], aid),
+        )
     return target
 
 
@@ -203,6 +210,8 @@ def files(db: Connection, cfg: Settings, aid: int) -> dict[str, tuple[Row, Path]
 
 def illustrate(db: Connection, cfg: Settings, aid: int) -> Path:
     row = verified(db, aid)
+    if row["demo"] != cfg.demo:
+        raise Blocked("Смешаны режимы")
     briefs = concepts(row)
     out = cfg.home / "briefs"
     out.mkdir(exist_ok=True)

@@ -117,7 +117,7 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
     row = article(db, aid)
     if row["demo"] != demo:
         raise Blocked("Смешаны режимы")
-    if row["state"] not in ("research", "outlined", "draft", "revision"):
+    if row["state"] not in ("research", "noted", "outlined", "draft", "revision"):
         return aid
     refs = sources(db, tid)
     ctx = {
@@ -134,7 +134,13 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
             ).text[:900]
         except (Unavailable, Blocked):
             notes = ""
-        outline = structured(writer.ask("outline", prompt("outline", ctx | {"notes": notes})))
+        with db:
+            db.execute("UPDATE articles SET state='noted',notes=? WHERE id=?", (notes, aid))
+        row = article(db, aid)
+    if row["state"] == "noted":
+        outline = structured(
+            writer.ask("outline", prompt("outline", ctx | {"notes": row["notes"]}))
+        )
         if (
             not isinstance(outline.get("plan"), list)
             or not outline["plan"]
@@ -144,8 +150,8 @@ def prepare(db: Connection, writer: Writer, slot: str, *, demo: bool = False) ->
             raise Unavailable("Нет структуры")
         with db:
             db.execute(
-                "UPDATE articles SET state='outlined',notes=?,outline=? WHERE id=?",
-                (notes, encode(outline), aid),
+                "UPDATE articles SET state='outlined',outline=? WHERE id=?",
+                (encode(outline), aid),
             )
         row = article(db, aid)
     ctx["outline"] = json.loads(row["outline"])

@@ -5,11 +5,19 @@ from pathlib import Path
 
 def connect(home: Path) -> sqlite3.Connection:
     home.mkdir(exist_ok=True, parents=True)
-    db = sqlite3.connect(home / "editor.sqlite3", timeout=10)
+    path = home / "editor.sqlite3"
+    scripts = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
+    if path.is_file() and path.stat().st_size:
+        previous = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            if previous.execute("PRAGMA user_version").fetchone()[0] < len(scripts):
+                backup(previous, home)
+        finally:
+            previous.close()
+    db = sqlite3.connect(path, timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
-    scripts = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
     try:
         db.execute("BEGIN IMMEDIATE")
         current = db.execute("PRAGMA user_version").fetchone()[0]

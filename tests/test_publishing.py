@@ -17,7 +17,7 @@ from dzen.pipeline import demo, produce
 from dzen.preview import build
 from dzen.publishing import assemble, export, utm
 from dzen.quality import process
-from dzen.queue import Blocked, schedule, work
+from dzen.queue import MOSCOW, Blocked, schedule, work
 from dzen.samples import SAMPLES
 from dzen.visuals import SAMPLE_DIR
 
@@ -138,7 +138,7 @@ def test_queue_to_package(db: Connection, tmp_path: Path, monkeypatch: pytest.Mo
         httpx, "Client", lambda **kw: original(**(kw | {"transport": httpx.MockTransport(mock)}))
     )
     seed(db)
-    now = datetime.now().replace(hour=20)
+    now = datetime.now(MOSCOW).replace(hour=9, minute=5)
     schedule(db, 2, now)
     assert work(db, lambda k, v: produce(db, cfg, v["slot"]), int(now.timestamp())) == "done"
     assert len(calls) == 6

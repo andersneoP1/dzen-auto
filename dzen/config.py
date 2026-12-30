@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class Settings:
     home: Path
     daily: int = 2
+    interval: int = 10800
     contact_url: str = ""
     feeds: tuple[str, ...] = ()
     confirmed: frozenset[str] = frozenset()
@@ -64,11 +65,15 @@ def load(demo: bool = False) -> Settings:
 
     home = (ROOT / value("DA_HOME", "var")).resolve()
     daily = int(value("DA_DAILY", "2"))
+    minutes = int(value("DA_MIN_INTERVAL_MINUTES", "180"))
+    if not 1 <= minutes <= 1440:
+        raise ValueError("DA_MIN_INTERVAL_MINUTES")
     if not home.is_relative_to(ROOT / "var") or daily not in (2, 3):
         raise ValueError("DA_HOME или DA_DAILY")
     return Settings(
         home / "live",
         daily,
+        minutes * 60,
         value("DA_CONTACT_URL"),
         items("DA_FEEDS"),
         frozenset(items("DA_FREE_ONLY_CONFIRMED")),

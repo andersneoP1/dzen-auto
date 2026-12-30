@@ -21,7 +21,7 @@ from .pipeline import demo, produce
 from .providers import Router, Unavailable
 from .publishing import export
 from .quality import process
-from .queue import Blocked, enqueue, schedule, work
+from .queue import MOSCOW, Blocked, enqueue, schedule, work
 from .research import collect, plan, scan
 from .visuals import attach, concepts, files, illustrate
 
@@ -121,9 +121,13 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
         print(backup(db, cfg.home))
     elif cmd == "status":
         for row in db.execute(
-            "SELECT id,kind,state,attempts,due,error FROM jobs ORDER BY id DESC LIMIT 50"
+            "SELECT id,unique_key,kind,state,attempts,scheduled,due,completed,error FROM jobs ORDER BY id DESC LIMIT 50"
         ):
-            print(json.dumps(dict(row)))
+            item = dict(row)
+            for field in ("scheduled", "due", "completed"):
+                if item[field]:
+                    item[field] = datetime.fromtimestamp(item[field], MOSCOW).isoformat()
+            print(json.dumps(item))
     elif cmd == "check":
         enqueue(db, "check", f"check-{time.time_ns()}", {})
     elif cmd == "retry":
@@ -134,12 +138,12 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
             ).rowcount:
                 raise Blocked("Нет такой остановленной задачи")
     elif cmd == "schedule":
-        print(schedule(db, cfg.daily, datetime.now()))
+        print(schedule(db, cfg.daily, datetime.now(MOSCOW)))
     elif cmd in ("work", "serve"):
         while True:
             if cmd == "serve":
-                schedule(db, cfg.daily, datetime.now())
-            result = work(db, lambda k, p: handle(db, cfg, k, p))
+                schedule(db, cfg.daily, datetime.now(MOSCOW))
+            result = work(db, lambda k, p: handle(db, cfg, k, p), interval=cfg.interval)
             if cmd == "work":
                 print(result or "Пусто")
                 return int(result not in (None, "done"))
@@ -198,6 +202,7 @@ def main() -> int:
             with closing(sqlite3.connect(uri, uri=True)) as db:
                 return run(args, cfg, db)
         with closing(connect(cfg.home)) as db:
+            logging.getLogger("httpx").setLevel(logging.WARNING)
             logging.basicConfig(
                 level=logging.INFO,
                 format="%(asctime)s %(message)s",

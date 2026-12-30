@@ -1,14 +1,13 @@
-from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
 
-from .config import Settings
+from .config import Settings, service_url
 from .demo import SampleWriter, seed
 from .providers import Router, Unavailable
 from .publishing import export
 from .quality import process
-from .queue import Blocked
-from .research import scan
+from .queue import AwaitingImages, Blocked
+from .research import scan, take
 from .visuals import files, illustrate
 
 
@@ -32,22 +31,25 @@ def demo(db: Connection, cfg: Settings) -> Path:
 def produce(db: Connection, cfg: Settings, slot: str) -> None:
     if cfg.demo:
         raise Blocked("Используйте demo")
-    known = db.execute("SELECT 1 FROM topics WHERE slot=?", (slot,)).fetchone()
-    if not known:
-        if not slot.startswith(f"{datetime.now().date()}-"):
-            raise Blocked("Пропущенный день")
-        if cfg.feeds:
-            results = scan(db, cfg.feeds)
-            if (
-                not results.get("feeds")
-                and not db.execute("SELECT 1 FROM topics WHERE state='planned'").fetchone()
-            ):
-                raise Unavailable("Не удалось обновить ленты")
+    known = db.execute(
+        """SELECT t.id,a.state FROM topics t LEFT JOIN articles a ON a.topic_id=t.id
+        WHERE t.slot=?""",
+        (slot,),
+    ).fetchone()
     writer = Router(db, cfg)
-    if sum(writer.guard.enabled(n) for n in ("groq", "gemini", "openrouter")) < 2:
-        raise Blocked("Нужно два бесплатных облачных провайдера")
+    if not known or known["state"] not in ("reviewed", "accepted", "rejected"):
+        if sum(writer.guard.enabled(n) for n in ("groq", "gemini", "openrouter")) < 2:
+            raise Blocked("Нужно два бесплатных облачных провайдера")
+    if not known and cfg.feeds:
+        results = scan(db, cfg.feeds)
+        if (
+            not results.get("feeds")
+            and not db.execute("SELECT 1 FROM topics WHERE state='planned'").fetchone()
+        ):
+            raise Unavailable("Не удалось обновить ленты")
+    service_url(cfg, take(db, slot)["category"])
     aid = process(db, writer, slot, lt=cfg.languagetool)
     illustrate(db, cfg, aid)
     if len(files(db, cfg, aid)) != 2:
-        raise Blocked("Ожидание обеих иллюстраций")
+        raise AwaitingImages("Ожидание обеих иллюстраций", delay=3600)
     export(db, cfg, aid)

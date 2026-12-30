@@ -1,3 +1,5 @@
+"""Захват и отложенное возобновление работы. В БД время хранится в секундах Unix."""
+
 import json
 import logging
 import sqlite3
@@ -5,14 +7,34 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
+MOSCOW = ZoneInfo("Europe/Moscow")
 MAX_TRIES = 3
 LEASE = 3600
+GRACE = 3600
+MIN_INTERVAL = 3 * 3600
 Handler = Callable[[str, dict[str, Any]], None]
 
 
 class Blocked(Exception):
     """Требуется исправление условий, повтор не поможет."""
+
+
+class Deferred(Exception):
+    """Ожидание внешнего условия не расходует попытки обработки."""
+
+    def __init__(self, message: str = "", *, until: int = 0, delay: int = 300):
+        super().__init__(message)
+        self.until = until
+        self.delay = delay
+
+    def retry_at(self, now: int) -> int:
+        return max(now + 1, self.until or now + self.delay)
+
+
+class AwaitingImages(Deferred):
+    """Второй импорт разбудит задание раньше планового опроса."""
 
 
 def enqueue(
@@ -21,23 +43,32 @@ def enqueue(
     with db:
         return bool(
             db.execute(
-                """INSERT INTO jobs(kind,unique_key,payload,due,state)
-            VALUES(?,?,?,?,'ready') ON CONFLICT(unique_key) DO NOTHING""",
-                (kind, key, json.dumps(payload, ensure_ascii=False), due),
+                """INSERT INTO jobs(kind,unique_key,payload,due,scheduled,state)
+            VALUES(?,?,?,?,?,'ready') ON CONFLICT(unique_key) DO NOTHING""",
+                (
+                    kind,
+                    key,
+                    json.dumps(payload, ensure_ascii=False),
+                    due,
+                    due if kind == "produce" else None,
+                ),
             ).rowcount
         )
 
 
 def schedule(db: sqlite3.Connection, daily: int, at: datetime) -> int:
+    local = at.astimezone(MOSCOW) if at.tzinfo else at.replace(tzinfo=MOSCOW)
     count = 0
     for slot, hour in enumerate((9, 14, 18)[:daily], 1):
-        instant = at.replace(hour=hour, minute=0, second=0, microsecond=0)
-        key = f"{at.date()}-{slot}"
+        instant = local.replace(hour=hour, minute=0, second=0, microsecond=0)
+        if (local - instant).total_seconds() >= GRACE:
+            continue
+        key = f"{local.date()}-{slot}"
         count += enqueue(db, "produce", key, {"slot": key}, int(instant.timestamp()))
     return count
 
 
-def claim(db: sqlite3.Connection, now: int) -> sqlite3.Row | None:
+def claim(db: sqlite3.Connection, now: int, interval: int = MIN_INTERVAL) -> sqlite3.Row | None:
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
@@ -45,16 +76,41 @@ def claim(db: sqlite3.Connection, now: int) -> sqlite3.Row | None:
            error='Interrupted',lease=NULL WHERE state='running' AND lease<=?""",
             (MAX_TRIES, now),
         )
+        # Пропускаем только неначатые слоты. У сохранённой темы может идти доработка.
+        db.execute(
+            """UPDATE jobs SET state='skipped',error='MissedSlot'
+               WHERE kind='produce' AND state IN ('ready','waiting') AND scheduled<=?
+               AND NOT EXISTS (SELECT 1 FROM topics WHERE slot=json_extract(jobs.payload,'$.slot'))""",
+            (now - GRACE,),
+        )
+        last = db.execute("SELECT max(completed) FROM jobs WHERE kind='produce'").fetchone()[0]
+        if last is not None and last + interval > now:
+            db.execute(
+                """UPDATE jobs SET state='waiting',error='Interval',due=?
+               WHERE kind='produce' AND state IN ('ready','waiting') AND due<=?""",
+                (last + interval, now),
+            )
         return db.execute(
             """UPDATE jobs SET state='running',attempts=attempts+1,lease=?
-           WHERE id=(SELECT id FROM jobs WHERE state='ready' AND due<=? ORDER BY due,id LIMIT 1)
-           RETURNING *""",
+           WHERE id=(SELECT id FROM jobs WHERE state IN ('ready','waiting') AND due<=?
+           AND (kind!='produce' OR NOT EXISTS (
+               SELECT 1 FROM jobs WHERE kind='produce' AND state='running'))
+           ORDER BY due,id LIMIT 1) RETURNING *""",
             (now + LEASE, now),
         ).fetchone()
 
 
-def work(db: sqlite3.Connection, handler: Handler, now: int | None = None) -> str | None:
-    job = claim(db, int(time.time()) if now is None else now)
+def work(
+    db: sqlite3.Connection,
+    handler: Handler,
+    now: int | None = None,
+    *,
+    interval: int = MIN_INTERVAL,
+) -> str | None:
+    def clock() -> int:
+        return int(time.time()) if now is None else now
+
+    job = claim(db, clock(), interval)
     if job is None:
         return None
     state, error, due = "done", None, job["due"]
@@ -63,13 +119,28 @@ def work(db: sqlite3.Connection, handler: Handler, now: int | None = None) -> st
     except Exception as exc:
         db.rollback()
         error = type(exc).__name__
-        state = "failed" if job["attempts"] >= MAX_TRIES or isinstance(exc, Blocked) else "ready"
-        due = (int(time.time()) if now is None else now) + 60 * 2 ** (job["attempts"] - 1)
+        if isinstance(exc, Deferred):
+            state, due = "waiting", exc.retry_at(clock())
+        else:
+            state = (
+                "failed" if job["attempts"] >= MAX_TRIES or isinstance(exc, Blocked) else "ready"
+            )
+            due = clock() + 60 * 2 ** (job["attempts"] - 1)
     with db:
         changed = db.execute(
-            """UPDATE jobs SET state=?,error=?,due=?,lease=NULL
-          WHERE id=? AND attempts=? AND state='running'""",
-            (state, error, due, job["id"], job["attempts"]),
+            """UPDATE jobs SET state=?,error=?,due=?,lease=NULL,
+               completed=?, attempts=attempts-?
+               WHERE id=? AND attempts=? AND lease=? AND state='running'""",
+            (
+                state,
+                error,
+                due,
+                clock() if state == "done" else None,
+                int(state == "waiting"),
+                job["id"],
+                job["attempts"],
+                job["lease"],
+            ),
         ).rowcount
     logging.info("job=%s state=%s error=%s", job["id"], state, error)
     return state if changed else "expired"

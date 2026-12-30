@@ -7,11 +7,11 @@ import pytest
 
 from dzen.config import load
 from dzen.db import backup, connect
-from dzen.queue import LEASE, Blocked, claim, enqueue, schedule, work
+from dzen.queue import LEASE, MOSCOW, Blocked, claim, enqueue, schedule, work
 
 
 def test_backup_schedule(db: Connection, tmp_path: Path) -> None:
-    day = datetime(2026, 1, 1, 8)
+    day = datetime(2026, 1, 1, 8, tzinfo=MOSCOW)
     assert schedule(db, 3, day) == 3
     assert schedule(db, 3, day) == 0
     assert claim(db, int(day.timestamp())) is None

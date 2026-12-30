@@ -26,3 +26,4 @@ ruff==0.17.8
 setuptools==84.2.1
 soupsieve==4.1.6
 typing_extensions==4.16.0
+tzdata==2026.6
