@@ -4,7 +4,7 @@ import logging
 import sqlite3
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
@@ -24,6 +24,7 @@ from .publishing import assemble, export
 from .quality import process, report
 from .queue import MOSCOW, Blocked, enqueue, schedule, work
 from .research import collect, plan, scan
+from .runtime.instance import Instance
 from .visuals import attach, concepts, files, illustrate
 
 
@@ -250,7 +251,8 @@ def main() -> int:
             uri = (cfg.home / "editor.sqlite3").as_uri() + "?mode=ro"
             with closing(sqlite3.connect(uri, uri=True)) as db:
                 return run(args, cfg, db)
-        with closing(connect(cfg.home)) as db:
+        lock = Instance(cfg.home) if args.command in ("serve", "work") else nullcontext()
+        with lock, closing(connect(cfg.home)) as db:
             logging.getLogger("httpx").setLevel(logging.WARNING)
             logging.basicConfig(
                 level=logging.INFO,
