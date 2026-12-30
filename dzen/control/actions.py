@@ -82,6 +82,8 @@ def prompt(db: Connection, action: str) -> Screen:
             field = args[0]
             text = json.loads(row["draft"])
             if field == "comment":
+                if not ed.can_comment(text):
+                    raise Blocked("Для комментария нет места. Отредактируйте последний абзац")
                 label += "\nЭкспертный комментарий войдёт в конец последнего раздела."
             elif field in ("title", "description", "cta"):
                 label += "\n\n" + text[field]

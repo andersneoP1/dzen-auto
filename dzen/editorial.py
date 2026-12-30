@@ -13,6 +13,8 @@ from .queue import Blocked
 from .research import take
 
 CONTENT = Path(__file__).with_name("content")
+MAX_DRAFT_LENGTH = 7500
+MAX_SECTION_STEPS = 6
 FORMATS = {
     "CRM": "Инструкция",
     "Онлайн-запись": "Чек-лист",
@@ -166,7 +168,7 @@ def valid_draft(obj: dict) -> bool:
             or set(part) != {"heading", "steps"}
             or not string(part["heading"])
             or not isinstance(part["steps"], list)
-            or not 1 <= len(part["steps"]) <= 6
+            or not 1 <= len(part["steps"]) <= MAX_SECTION_STEPS
             or not all(map(string, part["steps"]))
         ):
             return False
@@ -209,7 +211,7 @@ def ask_json(
             raise Blocked("В ответе есть закрытые данные")
         if task in ("write", "revise") and (
             not valid_draft(obj)
-            or len(encode(obj)) > 7500
+            or len(encode(obj)) > MAX_DRAFT_LENGTH
             or (not demo and not named_model(reply.model))
         ):
             raise InvalidReply("Структура статьи или модель автора")

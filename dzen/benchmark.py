@@ -13,7 +13,7 @@ from typing import Any
 
 from .assignments import SERIES
 from .config import Settings
-from .editorial import FORMATS, STYLES, encode, prompt, structured, valid_draft
+from .editorial import FORMATS, MAX_DRAFT_LENGTH, STYLES, encode, prompt, structured, valid_draft
 from .providers import CATALOG, TEXT_PROVIDERS, BudgetGuard, InvalidReply, Router, Unavailable
 from .quality import evaluate
 from .queue import Blocked
@@ -195,7 +195,7 @@ def measure(db: Connection, cfg: Settings, name: str, case: Case) -> dict[str, A
             )
             result.update(status="evaluated", editor_hits=correct, decisions=decisions)
         else:
-            if not valid_draft(data) or len(encode(data)) > 7500:
+            if not valid_draft(data) or len(encode(data)) > MAX_DRAFT_LENGTH:
                 raise InvalidReply()
             audit = evaluate(data, case.refs, None, [], topic=case.topic)
             result.update(

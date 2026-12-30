@@ -10,7 +10,17 @@ from sqlite3 import Connection, Row
 from ..assignments import article_accounts
 from ..config import Settings
 from ..demo import SampleWriter
-from ..editorial import STYLES, article, ask_json, encode, sources, structured, valid_draft
+from ..editorial import (
+    MAX_DRAFT_LENGTH,
+    MAX_SECTION_STEPS,
+    STYLES,
+    article,
+    ask_json,
+    encode,
+    sources,
+    structured,
+    valid_draft,
+)
 from ..privacy import PRIVATE
 from ..providers import TEXT_PROVIDERS, Reply, Router, Writer, independent, named_model
 from ..publishing import PreparedArticle, assemble, compose
@@ -227,6 +237,12 @@ def clean_input(value: str, limit: int = 600, minimum: int = 1) -> str:
     return value
 
 
+def can_comment(draft: dict) -> bool:
+    """Даже для одного знака нужны место в последнем разделе и объём для JSON."""
+    steps = draft["sections"][-1]["steps"]
+    return len(steps) < MAX_SECTION_STEPS and len(encode(draft)) + len(',"а"') <= MAX_DRAFT_LENGTH
+
+
 def revised(draft: dict, field: str, value: str) -> dict:
     item = json.loads(encode(draft))
     text = clean_input(value)
@@ -234,6 +250,8 @@ def revised(draft: dict, field: str, value: str) -> dict:
         item[field] = text
     elif field == "comment":
         # Комментарий — часть текста, проходит те же проверки, что и другие абзацы.
+        if not can_comment(item):
+            raise Blocked("Для комментария нет места. Отредактируйте последний абзац")
         item["sections"][-1]["steps"].append(text)
     elif match := re.fullmatch(r"([1-6])\.([0-6])", field):
         i, j = map(int, match.groups())
@@ -283,7 +301,7 @@ def edit_draft(
         target = assemble(db, cfg, aid).blocks[-1].url
     if (
         not valid_draft(draft)
-        or len(text) > 7500
+        or len(text) > MAX_DRAFT_LENGTH
         or PRIVATE.search(text)
         or draft["evidence"] != previous["evidence"]
     ):

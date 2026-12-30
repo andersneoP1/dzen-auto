@@ -28,7 +28,7 @@ from ..automation.settings import control, effective, error
 from ..config import Settings
 from ..queue import Blocked
 from ..visuals import files
-from .actions import route, submit
+from .actions import prompt, route, submit
 from .notifications import notify, pause_telegram
 from .views import Screen
 
@@ -201,9 +201,17 @@ def dispatcher(
                 await render(db, effective(db, cfg), bot, owner, screen, now)
             except (Blocked, ValueError, KeyError, IndexError) as exc:
                 message = str(exc) if isinstance(exc, Blocked) else "Обновите меню и повторите ввод"
-                target = action or ("ask:" + view["action"] if view["action"] else "")
-                rows = [[("Повторить ввод", target)]] if target.startswith("ask:") else []
-                screen = Screen(message, rows)
+                screen = Screen(message)
+                # Повтор нужен при ошибке ввода. Старая кнопка могла потерять силу
+                # сразу или во время набора текста, пока работал другой обработчик.
+                if not action and view["action"] and view["expires"] > now:
+                    try:
+                        current = prompt(db, view["action"])
+                    except (Blocked, ValueError, KeyError, IndexError):
+                        pass
+                    else:
+                        screen.back = current.back
+                        screen.rows = [[("Повторить ввод", "ask:" + view["action"])]]
                 try:
                     await render(db, cfg, bot, owner, screen, now)
                 except TelegramRetryAfter as exc:

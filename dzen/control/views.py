@@ -288,7 +288,11 @@ def card(db: Connection, cfg: Settings, aid: int, back: str = "articles") -> Scr
             remarks = parsed["errors"] + review.get("unsupported", []) + review.get("issues", [])
             lines.extend(excerpt(str(r), 160) for r in remarks[:4])
     if status in ed.EDITABLE:
-        actions.append([("Правка", f"fields:{key}"), ("Комментарий", f"ask:edit:{key}:comment")])
+        actions.append([("Правка", f"fields:{key}")])
+        if ed.can_comment(text):
+            actions[-1].append(("Комментарий", f"ask:edit:{key}:comment"))
+        else:
+            lines.append("Для комментария используйте правку последнего абзаца.")
     if status in ed.REVIEWABLE:
         actions.append([("На рецензию", f"review:{key}")])
         if not cfg.demo and ed.remaining_rewrites(db, aid):

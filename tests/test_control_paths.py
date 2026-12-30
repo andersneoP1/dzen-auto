@@ -260,3 +260,82 @@ def test_studio_draft_blocks_until_checked_and_appears_in_diagnostics(
     assert health(Settings(tmp_path, demo=True), at=NOW + 3600)["unresolved"] == 0
     collect(db, Settings(tmp_path, demo=True), NOW + 3600)
     assert not db.execute("SELECT 1 FROM notifications WHERE event LIKE 'release:%'").fetchone()
+
+
+def test_retry_available_only_while_prompt_can_still_be_submitted(
+    db: Connection, tmp_path: Path
+) -> None:
+    cfg = fixture_live(db, tmp_path)
+    ed.prepare(db, cfg, 1, at=NOW)
+    chat = Chat(db, cfg)
+
+    async def test() -> None:
+        await chat.send("/start")
+        await press(chat, "pubs")
+        await press(chat, "card:1:pubs:0")
+        key = "ask:approve:1:1"
+        await press(chat, key)
+        await chat.send("мало")
+        assert actions(chat)[key] == "Повторить ввод"
+        await press(chat, key)
+        ed.decide(db, cfg, 1, 1, False, "Нужно уточнить шаги", at=NOW)
+        await chat.send("Проверены цитаты, ссылки и иллюстрации.")
+        assert key not in actions(chat) and "home" in actions(chat)
+        await chat.click(key)
+        assert key not in actions(chat) and ed.get(db, 1)["state"] == "rejected"
+        await press(chat, "home")
+        await press(chat, "settings")
+        await press(chat, "ask:interval:1:publication")
+        setting(db, cfg, 1, "publication_daily", "1")
+        await chat.send("35")
+        assert "ask:interval:1:publication" not in actions(chat)
+        assert effective(db, cfg).publication_interval == cfg.publication_interval
+        assert not db.execute("SELECT 1 FROM control_errors").fetchone()
+
+    asyncio.run(test())
+
+
+def test_each_edit_field_from_rendered_buttons_and_full_last_section(
+    db: Connection, tmp_path: Path
+) -> None:
+    cfg = fixture_live(db, tmp_path)
+    original = ed.prepare(db, cfg, 1, at=NOW)
+    chat = Chat(db, cfg)
+    draft = json.loads(original["draft"])
+    fields = {k: draft[k] for k in ("title", "description", "cta")}
+    for i, section in enumerate(draft["sections"], 1):
+        fields[f"{i}.0"] = section["heading"]
+        for j, value in enumerate(section["steps"], 1):
+            fields[f"{i}.{j}"] = value
+
+    async def test() -> None:
+        await chat.send("/start")
+        await press(chat, "articles")
+        await press(chat, "card:1:articles:0")
+        for key, value in fields.items():
+            await press(chat, "fields:1:1")
+            page = 0
+            edit = "ask:edit:1:1:" + key
+            while edit not in actions(chat):
+                page += 1
+                await press(chat, f"fields:1:1:{page}")
+            await press(chat, edit)
+            assert value in chat.panel.text
+            await press(chat, "card:1")
+        assert ed.get(db, 1)["revision"] == 1
+        rev = 1
+        for number in range(len(draft["sections"][-1]["steps"]), 6):
+            await press(chat, f"ask:edit:1:{rev}:comment")
+            await chat.send(f"Учебная авторская проверка шага {number + 1}.")
+            rev += 1
+            assert ed.get(db, 1)["revision"] == rev
+        assert "Для комментария" in chat.panel.text
+        assert f"ask:edit:1:{rev}:comment" not in actions(chat)
+        await chat.click(f"ask:edit:1:{rev}:comment")
+        assert "нет места" in chat.panel.text
+        assert (
+            db.execute("SELECT draft FROM articles WHERE id=1").fetchone()[0] == original["draft"]
+        )
+        assert not db.execute("SELECT 1 FROM control_errors").fetchone()
+
+    asyncio.run(test())

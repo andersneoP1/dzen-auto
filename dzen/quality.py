@@ -12,7 +12,7 @@ from humanizer_ru.scan_soft_signals import analyze
 from rapidfuzz import fuzz
 
 from .assignments import SERIES
-from .editorial import article, encode, prepare, sources, valid_draft
+from .editorial import MAX_DRAFT_LENGTH, article, encode, prepare, sources, valid_draft
 from .privacy import PRIVATE
 from .providers import TEXT_PROVIDERS, Unavailable, Writer
 from .queue import Blocked
@@ -509,7 +509,7 @@ def edit_draft(
     refs = sources(db, row["topic_id"])
     if (
         text == expected
-        or len(text) > 7500
+        or len(text) > MAX_DRAFT_LENGTH
         or PRIVATE.search(text)
         or not valid_draft(draft)
         or evaluate(draft, refs, None, [], topic=row["topic"])["errors"]
