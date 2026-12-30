@@ -69,7 +69,7 @@ class InvalidReply(Unavailable):
 
 
 TEXT_PROVIDERS = ("openrouter", "gemini", "groq")
-TASKS = {"outline", "write", "review", "revise"}
+TASKS = {"outline", "write", "review", "revise", "probe"}
 
 
 def free_route() -> dict[str, Any]:
@@ -200,10 +200,54 @@ class BudgetGuard:
                 raise Blocked("Не подтверждён Workers AI")
         elif url != spec.url:
             raise Blocked("Неизвестный адрес")
+        return self._send(name, task, url, headers, body, transport)
+
+    def discover(self, name: str, transport: httpx.BaseTransport | None = None) -> list[str]:
+        """Читаем только каталог локальных моделей или карточку FLUX, без генерации."""
+        headers = {}
+        if name == "ollama":
+            url = "http://127.0.0.1:11434/api/tags"
+        elif name == "cloudflare":
+            account = self.cfg.keys.get("account", "")
+            if not self.cfg.cf_rights or not re.fullmatch("[0-9a-f]{32}", account):
+                raise Blocked("Не подтверждён Workers AI")
+            spec = CATALOG[name]
+            url = f"{spec.url}/{account}/ai/models/search?search=flux-1-schnell"
+            headers = {"Authorization": "Bearer " + self.cfg.keys.get(name, "")}
+        else:
+            raise Blocked("Нет разрешённого каталога")
+        req, data = self._send(name, "discover", url, headers, None, transport)
+        rows = data.get("models" if name == "ollama" else "result")
+        if not isinstance(rows, list) or data.get("success", True) is not True:
+            self.finish(req, "invalid_schema")
+            raise InvalidReply()
+        names = [
+            item["name"]
+            for item in rows
+            if isinstance(item, dict)
+            and isinstance(item.get("name"), str)
+            and re.fullmatch(r"[a-zA-Z0-9._:/@+-]{1,160}", item["name"])
+        ]
+        self.finish(req, "ok" if CATALOG[name].model in names else "missing_model")
+        return names
+
+    def _send(
+        self,
+        name: str,
+        task: str,
+        url: str,
+        headers: dict[str, str],
+        body: dict[str, Any] | None,
+        transport: httpx.BaseTransport | None,
+    ) -> tuple[int, dict[str, Any]]:
         request = self.reserve(name, task)
         try:
-            with httpx.Client(timeout=100, trust_env=False, transport=transport) as client:
-                response = client.post(url, headers=headers, json=body)
+            with httpx.Client(
+                timeout=100 if body else 12, trust_env=False, transport=transport
+            ) as client:
+                response = client.request(
+                    "POST" if body else "GET", url, headers=headers, json=body
+                )
                 response.raise_for_status()
                 result = response.json()
                 if not isinstance(result, dict):
@@ -233,10 +277,7 @@ class Router:
         self.transport = transport
 
     def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
-        if (
-            task not in {"notes", "outline", "write", "review", "revise"}
-            or not 1 <= len(prompt) <= 24000
-        ):
+        if task not in TASKS | {"notes"} or not 1 <= len(prompt) <= 24000:
             raise Blocked("Неизвестная задача или длина запроса")
         if PRIVATE.search(prompt):
             raise Blocked("В запросе обнаружены контактные данные или секретный параметр")
