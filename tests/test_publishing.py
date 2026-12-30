@@ -10,6 +10,7 @@ import httpx
 import pytest
 from bs4 import BeautifulSoup
 
+from dzen.automation.adapters import bundle, editor_text
 from dzen.config import Settings
 from dzen.demo import SAMPLE_REVIEW, SampleWriter, seed
 from dzen.editorial import content, encode
@@ -33,6 +34,8 @@ def test_full_demo(db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert not (tmp_path / "preview").exists()
     first = assemble(db, cfg, 1)
     assert first.demo and first.requires_author_review
+    assert first.schema_version == 1
+    assert first.blocks[-2].text in editor_text(first)
     assert [b.role for b in first.blocks if b.kind == "image"] == ["cover", "detail"]
     assert first.blocks[-1].kind == "cta"
     assert first.blocks[-2].kind == "quote"
@@ -162,6 +165,18 @@ def test_queue_to_package(
     assert work(db, handle) == "done"
     assert len(calls) == 6 + int(pause_detail)
     article = assemble(db, cfg, 1)
+    assert article.schema_version == 2
+    evidence = article.blocks[-2]
+    copy = editor_text(article)
+    assert evidence.kind == "quote" and evidence.text not in copy
+    assert copy.endswith(evidence.url + "\n") and copy.index("Источники") > copy.index(
+        article.blocks[-1].url
+    )
+    path = bundle(article, tmp_path) / "preview.html"
+    page = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
+    assert not page.select("article blockquote")
+    assert evidence.text in page.select_one("details blockquote").get_text()
+    assert page.select_one("details blockquote a")["href"] == evidence.url
     assert "utm_medium=article" in article.blocks[-1].url
     assert "https://example.org/contact?type=crm" in article.blocks[-1].url
     assert not (tmp_path / "preview").exists()
