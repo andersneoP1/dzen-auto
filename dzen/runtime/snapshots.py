@@ -88,10 +88,16 @@ def snapshot(home: Path) -> Path:
 def restore(source: Path, dest: Path, *, media: Path | None = None, live: bool = False) -> Path:
     if dest.exists() or dest.is_symlink():
         raise Blocked("Каталог восстановления уже существует. Выберите новый")
+    metadata = None
     if source.is_dir():
         database = source / DB
-        metadata = json.loads((source / "snapshot.json").read_text(encoding="utf-8"))
-        if metadata["sha256"] != file_hash(database):
+        try:
+            metadata = json.loads((source / "snapshot.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise Blocked("Нельзя прочитать описание снимка") from exc
+        if not isinstance(metadata, dict) or not database.is_file() or database.is_symlink():
+            raise Blocked("Неполный снимок редакции")
+        if metadata.get("sha256") != file_hash(database):
             raise Blocked("Не совпадает контрольная сумма снимка")
         media = source / "media"
     else:
@@ -100,7 +106,13 @@ def restore(source: Path, dest: Path, *, media: Path | None = None, live: bool =
     with TemporaryDirectory(dir=dest.parent) as root:
         folder = Path(root) / "restored"
         folder.mkdir()
-        copy_set(database, media or database.parent / "media", folder)
+        copied = copy_set(database, media or database.parent / "media", folder)
+        if metadata is not None and (
+            metadata.get("schema") != list(copied["schema"])
+            or metadata.get("images") != copied["images"]
+            or metadata["sha256"] != file_hash(database)
+        ):
+            raise Blocked("Состав снимка расходится с описанием")
         with closing(connect(folder)) as db:
             check(db)
             if live and db.execute("SELECT 1 FROM articles WHERE demo=1").fetchone():

@@ -56,6 +56,26 @@ def test_wal_restore_into_new_home(db: Connection, tmp_path: Path) -> None:
         restore(saved, tmp_path / "broken")
 
 
+@pytest.mark.parametrize("invalid", [None, "[]", "{", '{"sha256":1}', "schema", "images"])
+def test_failed_manifest_keeps_destination_empty(
+    db: Connection, tmp_path: Path, invalid: str | None
+) -> None:
+    saved = snapshot(tmp_path)
+    path = saved / "snapshot.json"
+    if invalid is None:
+        path.unlink()
+    elif invalid in ("schema", "images"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data[invalid] = 999
+        path.write_text(json.dumps(data), encoding="utf-8")
+    else:
+        path.write_text(invalid, encoding="utf-8")
+    with pytest.raises(Blocked):
+        restore(saved, tmp_path / "restored")
+    assert not (tmp_path / "restored").exists()
+    assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
 def test_old_core_and_extension_migrations(tmp_path: Path) -> None:
     home = tmp_path / "source"
     home.mkdir()

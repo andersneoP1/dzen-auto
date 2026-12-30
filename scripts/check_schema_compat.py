@@ -1,20 +1,16 @@
-"""Проверка совместимости SQL на двух временных базах, без объединения веток и запуска серии."""
+"""Оба порядка SQL и обновление реальных версий кода на искусственных данных."""
 
 import sqlite3
-import subprocess
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from dzen.config import ROOT
-from dzen.db import connect, migrate, versions
+from dzen.db import migrate, versions
+from scripts.check_snapshots import SOURCES, git, old_snapshot
 
 TAG = "checkpoint-007.2"
-COMMIT = "54f4f9195c36a5e7fa9276f6c8b6bb458aaf819c"
-
-
-def git(*args: str) -> bytes:
-    return subprocess.check_output(["git", *args], cwd=ROOT)
+COMMIT = SOURCES[TAG][0]
 
 
 def migration_set(temp: Path) -> list[Path]:
@@ -63,7 +59,9 @@ def verify(home: Path, core: list[Path], *, series_first: bool) -> list[tuple]:
             if not series_first:
                 migrate(db, core, 9, core=True)
                 db.execute("INSERT INTO trials VALUES('example','key','route','{}')")
-            assert versions(db) == (13, len(ext))
+            current = sorted((ROOT / "dzen/migrations").glob("*.sql"))
+            migrate(db, current, 13, core=True)
+            assert versions(db) == (len(current), len(ext))
             assert db.execute("SELECT outcome,scope FROM usage").fetchone() == ("ok", "")
             assert db.execute("SELECT result FROM trials").fetchone() == ("{}",)
             assert db.execute("SELECT state FROM publications").fetchone() == ("draft",)
@@ -74,15 +72,6 @@ def verify(home: Path, core: list[Path], *, series_first: bool) -> list[tuple]:
             assert not db.execute("PRAGMA foreign_key_check").fetchall()
             assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
             schema = db.execute("SELECT name,sql FROM sqlite_master ORDER BY name").fetchall()
-    # Отдельная ветка на базе 007.1 не должна открывать новую схему для записи.
-    if len(list((ROOT / "dzen/migrations").glob("*.sql"))) == 9:
-        before = path.read_bytes()
-        try:
-            with closing(connect(home)):
-                raise AssertionError("Старое ядро приняло более новую базу")
-        except RuntimeError as exc:
-            assert "Новая версия БД" in str(exc)
-        assert before == path.read_bytes() and not (home / "backups").exists()
     return schema
 
 
@@ -97,10 +86,13 @@ def main() -> None:
         after = verify(temp / "after", core, series_first=False)
         before = verify(temp / "before", core, series_first=True)
         assert before == after
+        core_version = len(list((ROOT / "dzen/migrations").glob("*.sql")))
         current = len(list((ROOT / "dzen/automation/migrations").glob("*.sql")))
         print(
-            f"Оба порядка · ядро 13 · расширение {current} · объектов схемы {len(after)} · данные и связи сохранены"
+            f"Оба порядка · ядро {core_version} · расширение {current} · объектов схемы {len(after)} · данные и связи сохранены"
         )
+        for tag in SOURCES:
+            old_snapshot(temp, tag, (core_version, current))
 
 
 if __name__ == "__main__":
