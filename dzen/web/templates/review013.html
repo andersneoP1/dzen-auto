@@ -33,10 +33,23 @@ details{border-top:1px solid var(--line);padding:.9rem 0}summary{cursor:pointer;
 figure{max-width:35rem;margin:1.4rem auto}figcaption{text-align:center;margin-top:.4rem}img{display:block;width:100%;height:auto}
 blockquote{border-left:2px solid var(--line);margin:.8rem 0;padding-left:1rem}.scroll{overflow:auto;max-width:100%;margin:1.35rem 0}
 table{width:100%;border-collapse:collapse;font-size:.98rem;text-align:right}th,td{border-bottom:1px solid var(--line);padding:.9rem .65rem}th{font-weight:600}th:first-child,td:first-child{text-align:left;padding-left:0}td:last-child{padding-right:0}thead{color:var(--muted)}td b{color:var(--green)}
-.scores span{white-space:nowrap}td span{color:var(--muted)}.ledger{min-width:730px;text-align:left}.ledger td:nth-child(2){max-width:24rem}
+.scores span,.quotas th,.quotas td{white-space:nowrap}td span{color:var(--muted)}.ledger{min-width:730px;text-align:left}.ledger td:nth-child(2){max-width:24rem}
 .archive{padding:1.25rem 0}.archive summary{font-size:1.15rem}.archive .read{margin:2rem auto}
 footer{margin:2.7rem 0;border-top:1px solid var(--line);border-bottom:0}
 @media(max-width:800px){.grid{grid-template-columns:1fr;gap:1.4rem}.sidebar{position:static}.toc small{display:none}.unit{margin-top:1.5rem;padding:1.5rem 0}header,nav{gap:1rem}nav{font-size:.94rem}nav a{padding:.25rem 0}.intro{padding:2rem 0}.toc a{gap:.65rem}.scores{min-width:580px}.sidebar a{display:inline-block;margin-right:1rem}.sidebar p{margin-top:.4rem}}
+@media screen and (max-width:680px){
+  .scores,.scores tbody,.scores tr,.scores td{display:block;min-width:0}
+  .scores thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .scores tr{border-top:1px solid var(--line);padding:.85rem 0}
+  .scores td{border:0;padding:.24rem 0}
+  .scores td:first-child{font-weight:600;margin-bottom:.3rem}
+  .scores td+td{display:flex;align-items:baseline;justify-content:space-between;gap:.45rem}
+  .scores td+td::before{content:attr(data-category);color:var(--muted);text-align:left}
+  .scores span{white-space:normal}
+  .quotas{font-size:.875rem}
+  .quotas th,.quotas td{padding:.75rem .22rem}
+  .quotas span{display:none}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media print{body{width:auto;color:#000;background:white}nav,.sidebar a,footer,.toc i{display:none}.grid{display:block}.unit{break-before:page;border:0;margin:0;padding:0}.sidebar{position:static}.read{max-width:none}figure{max-width:42%;break-inside:avoid}h2,h3{break-after:avoid}.scroll{overflow:visible}.ledger,.scores{font-size:10pt;min-width:0}}
 </style>
@@ -98,11 +111,11 @@ footer{margin:2.7rem 0;border-top:1px solid var(--line);border-bottom:0}
 <div class="cap">007.2 → 013</div><h2>Что изменилось в тексте</h2>
 <p>{{comparison.note}}</p>
 {% if old %}<p class="dim">У {{old|selectattr("edited_by_codex")|list|length}} из {{old|length}} прежних материалов указаны правки Codex. Сравнение не изолирует влияние движка или конкретной модели.</p>{% endif %}
-<div class="scroll" tabindex="0"><table class="scores">
+<div class="scroll" tabindex="0" aria-label="Сравнение по темам"><table class="scores">
 <thead><tr><th>Было → стало</th>{% for pair in comparison.pairs %}<th>{{pair.category}}</th>{% endfor %}</tr></thead>
 <tbody>
 {% for key,label in [("characters","Знаки с пробелами"),("sections","Разделы"),("shape","Абзацы по разделам"),("orders","«Проверьте», «сверьте», «попросите»"),("commands_per_100","Команды на 100 слов"),("sentence_sd","Разброс длины фраз"),("correct_expressions","Арифметически верные формулы"),("calculations","Из них отдельным абзацем"),("style_signals","Признаки Humanizer RU")] %}
-<tr><td>{{label}}</td>{% for pair in comparison.pairs %}<td><span>{{ (pair.before[key]|join('·') if key=='shape' else pair.before[key]) if pair.before else '—' }} → <b>{{ (pair.after[key]|join('·') if key=='shape' else pair.after[key]) if pair.after else '—' }}</b></span></td>{% endfor %}</tr>
+<tr><td>{{label}}</td>{% for pair in comparison.pairs %}<td data-category="{{pair.category}}"><span>{{ (pair.before[key]|join('·') if key=='shape' else pair.before[key]) if pair.before else '—' }} → <b>{{ (pair.after[key]|join('·') if key=='shape' else pair.after[key]) if pair.after else '—' }}</b></span></td>{% endfor %}</tr>
 {% endfor %}
 </tbody></table></div>
 <details><summary>Как читать показатели</summary><p>В длину входят заголовок, лид, подзаголовки, абзацы и приглашение, разделённые двумя переводами строки. Цитаты из документации исключены. Ориентир для развёрнутого текста — 4000–7000 знаков.</p><p>Команды и разброс считаются только по абзацам. Морфологический разбор повелительного наклонения при обращении на «вы» приблизителен. Разброс — стандартное отклонение числа слов в предложении. Проверены только арифметика и единицы условных расчётов. Пропуск обозначен прочерком.</p></details>
@@ -141,12 +154,12 @@ footer{margin:2.7rem 0;border-top:1px solid var(--line);border-bottom:0}
 <section class="unit" id="checks"><div class="cap">Рабочий конвейер · 013</div><h2>Запросы к моделям</h2>
 <p>Всего попыток — {{calls}}. Учтены неудачные обращения. Резерв без ответа не доказывает выполнение запроса. Каталог, локальная проверка и генерация учитываются отдельно.</p>
 <p>План, текст и доработки — {{calls_by_role.author}}. Рецензии — {{calls_by_role.review}}. Вопросы локальной модели — {{calls_by_role.notes}}. Создание кадров — {{calls_by_role.images}}, сверка — {{calls_by_role.inspect}}. Каталоги — {{calls_by_role.catalogue}}.</p>
-<div class="scroll" tabindex="0"><table class="ledger"><thead><tr><th>Провайдер</th><th>Модель или маршрут</th><th>Задача</th><th>Исход</th><th>Запросы</th><th>Токены</th></tr></thead><tbody>
+<div class="scroll" tabindex="0" aria-label="Журнал моделей и обращений"><table class="ledger"><thead><tr><th>Провайдер</th><th>Модель или маршрут</th><th>Задача</th><th>Исход</th><th>Запросы</th><th>Токены</th></tr></thead><tbody>
 {% for r in usage %}<tr><td>{{r.provider}}</td><td>{{r.reported_model or r.model}}</td><td>{{{"review":"Рецензия","outline":"План","write":"Текст","revise":"Доработка","inspect":"Сверка кадра","discover":"Каталог","notes":"Вопросы","cover":"Обложка","detail":"Иллюстрация"}.get(r.task,r.task)}}</td><td>{{r.outcome}} {{r.reason}}</td><td>{{r.calls}}</td><td>{{r.tokens or "—"}}</td></tr>{% endfor %}
 </tbody></table></div>
 <p class="dim">Токены приведены по данным ответов. Дополнительный бюджет 0 ₽. В журнале только запросы прогона 013. Рабочие ключи, настройки и базы исключены из архива.</p>
 <h3>Лимиты за последние 24 часа</h3>
-<div class="scroll" tabindex="0"><table class="quotas"><thead><tr><th>Провайдер</th><th>Основная БД</th><th>Выпуск 013</th><th>Лимит 013</th><th>Остаток</th></tr></thead><tbody>
+<div class="scroll" tabindex="0" aria-label="Суточные лимиты"><table class="quotas"><thead><tr><th>Провайдер</th><th><span>Основная </span>БД</th><th><span>Выпуск </span>013</th><th>Лимит<span> 013</span></th><th>Остаток</th></tr></thead><tbody>
 {% for q in quotas %}<tr><td>{{q.provider}}</td><td>{{q.prior if q.prior is not none else "—"}}</td><td>{{q.current}}</td><td>{{q.daily}}</td><td>{{q.remaining if q.remaining is not none else "—"}}</td></tr>{% endfor %}
 </tbody></table></div>
 <p class="dim">На момент сборки. Остаток рассчитан по ограничениям программы. Доступность зависит также от настроек и пауз API. Прочерк означает, что исходный расход подтвердить нельзя. У серии 007.2 был отдельный повышенный лимит на кадры. Здесь обычный лимит Cloudflare. Иллюстрации заказываются после допуска текста.</p>
