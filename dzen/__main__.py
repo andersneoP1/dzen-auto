@@ -23,7 +23,7 @@ from .pipeline import demo, produce
 from .providers import TEXT_PROVIDERS, Router, Unavailable
 from .publishing import assemble, export
 from .quality import process, report
-from .queue import MOSCOW, Blocked, enqueue, schedule, work
+from .queue import MOSCOW, Blocked, enqueue, retry, schedule, work
 from .research import collect, plan, scan
 from .runtime.instance import Instance
 from .visuals import attach, concepts, files, illustrate
@@ -171,12 +171,7 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     elif cmd == "check":
         enqueue(db, "check", f"check-{time.time_ns()}", {})
     elif cmd == "retry":
-        with db:
-            if not db.execute(
-                "UPDATE jobs SET state='ready',due=0,attempts=0,error=NULL WHERE id=? AND state='failed'",
-                (args.id,),
-            ).rowcount:
-                raise Blocked("Нет такой остановленной задачи")
+        retry(db, args.id, int(time.time()))
     elif cmd == "schedule":
         print(schedule(db, cfg.daily, datetime.now(MOSCOW)))
     elif cmd in ("work", "serve"):

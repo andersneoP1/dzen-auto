@@ -58,6 +58,28 @@ def enqueue(
         )
 
 
+def retry(
+    db: sqlite3.Connection, job_id: int, now: int, *, expected: tuple[int, int] | None = None
+) -> None:
+    """Возвращаем в работу тот же слот. Устаревший экран не сбрасывает новую ошибку."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT attempts,due FROM jobs WHERE id=? AND state='failed'", (job_id,)
+        ).fetchone()
+        if not row or (expected is not None and tuple(row) != expected):
+            raise Blocked("Задание уже изменилось или не остановлено")
+        # Новое окно старта только у просроченного задания без выбранной темы.
+        db.execute(
+            """UPDATE jobs SET state='ready',due=?,attempts=0,error=NULL,
+               scheduled=CASE WHEN kind='produce' AND scheduled<=?
+               AND NOT EXISTS (SELECT 1 FROM topics WHERE slot=json_extract(jobs.payload,'$.slot'))
+               THEN ? ELSE scheduled END
+               WHERE id=?""",
+            (now, now - GRACE, now, job_id),
+        )
+
+
 def schedule(db: sqlite3.Connection, daily: int, at: datetime) -> int:
     local = at.astimezone(MOSCOW) if at.tzinfo else at.replace(tzinfo=MOSCOW)
     count = 0

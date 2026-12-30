@@ -9,7 +9,7 @@ from ..automation.adapters import editor_text
 from ..automation.settings import control, effective, setting
 from ..config import SERVICES, Settings
 from ..editorial import article
-from ..queue import GRACE, Blocked
+from ..queue import Blocked, retry
 from . import views as ui
 from .views import STATUS, Rows, Screen, date, excerpt
 
@@ -248,18 +248,7 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
     if cmd == "job":
         return job(db, aid, int(args[1]))
     if cmd == "retry":
-        with db:
-            if not db.execute(
-                # Явный повтор после исправления доступа даёт незанятому заданию новое окно.
-                # Идентификатор, ключ слота и уже выбранная тема сохраняются.
-                """UPDATE jobs SET state='ready',due=?,attempts=0,error=NULL,
-                    scheduled=CASE WHEN kind='produce' AND scheduled<=?
-                    AND NOT EXISTS (SELECT 1 FROM topics WHERE slot=json_extract(jobs.payload,'$.slot'))
-                    THEN ? ELSE scheduled END
-                    WHERE id=? AND state='failed' AND attempts=? AND due=?""",
-                (now, now - GRACE, now, aid, int(args[1]), int(args[2])),
-            ).rowcount:
-                raise Blocked("Задание уже изменилось")
+        retry(db, aid, now, expected=(int(args[1]), int(args[2])))
         return job(db, aid, 0)
     if cmd == "card":
         return ui.card(db, cfg, aid, ":".join(args[1:]) or "articles")

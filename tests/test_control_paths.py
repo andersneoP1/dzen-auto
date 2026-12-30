@@ -191,3 +191,19 @@ def test_demo_review_not_picked_up_in_live_mode(db: Connection, tmp_path: Path) 
     assert ed.get(db, 1)["state"] == "review"
     assert recheck(db, cfg, NOW)
     assert ed.get(db, 1)["state"] == "reviewed"
+
+
+def test_cli_retry_preserves_assigned_slot(db: Connection, tmp_path: Path) -> None:
+    from argparse import Namespace
+
+    from dzen.__main__ import run
+
+    cfg = fixture_live(db, tmp_path)
+    old = NOW - 86400
+    enqueue(db, "produce", "stub-1", {"slot": "stub-1"}, old)
+    with db:
+        db.execute("UPDATE jobs SET state='failed',attempts=1,error='Blocked'")
+    assert run(Namespace(command="retry", id=1), cfg, db) == 0
+    job = db.execute("SELECT * FROM jobs").fetchone()
+    assert job["scheduled"] == old and job["state"] == "ready"
+    assert claim(db, job["due"], cfg.interval, cfg.daily)["id"] == job["id"]
