@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup
 from dzen.assignments import CONTROL, FOLDER, SERIES, pin
 from dzen.config import Settings
 from dzen.editorial import encode
+from dzen.quality import evaluate
 from dzen.queue import Blocked
 from dzen.review013 import MEMBER, build
 from dzen.trial013 import run, settings
@@ -108,6 +109,8 @@ def test_partial_is_readable_without_credentials(
             texts=1, accepted=0, images=0, ready=0, sources=6
         )
         assert not report["calls"] and not report["usage"]
+        assert sum(report["calls_by_role"].values()) == 0
+        assert report["articles"][0]["version"] == 1
         assert all(q["remaining"] is None for q in report["quotas"])
         assert len(page.select(".quotas tbody tr")) == len(report["quotas"])
         assert (
@@ -128,3 +131,52 @@ def test_partial_is_readable_without_credentials(
     with pytest.raises(Blocked):
         build(db, cfg, previous, reasons)
     assert saved == archive.read_bytes()
+
+
+def test_review_does_not_confuse_resubmission_with_previous_check(
+    db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = Settings(tmp_path, scope="013", telegram_enabled=False)
+    item = CONTROL[0]
+    pages = {r["url"]: r["body"] for r in item.sources}
+    monkeypatch.setattr(
+        "dzen.assignments.fetch",
+        lambda url, client: ("<html><meta charset=utf-8><p>" + pages[url] + "</p></html>").encode(),
+    )
+    with httpx.Client() as client:
+        pin(db, cfg, item, client)
+    draft = dict(
+        title="Учебный пример повторной отправки",
+        description="Тест",
+        sections=[dict(heading="Тест", steps=["Учебная фраза."])],
+        cta="Тест",
+        evidence=[dict(url=url, quote=body) for url, body in pages.items()],
+    )
+    local = evaluate(draft, item.sources, None, [], preflight=True)
+    local.update(author="groq", model="model", reviewer=None, reviewer_model=None, local_only=True)
+    with db:
+        db.execute(
+            """UPDATE articles SET draft=?,state='draft',author='groq',model='model',
+            revisions=1 WHERE id=1""",
+            (encode(draft),),
+        )
+        db.execute(
+            """INSERT INTO checks(article_id,revision,report,reviewed_draft)
+            VALUES(1,0,?,?)""",
+            (encode(local), encode(draft)),
+        )
+    output = build(db, cfg, tmp_path / "old", {item.slot: "Текст · ожидание квоты"})
+    with ZipFile(output.with_name("review-013.zip")) as archive:
+        record = json.loads(archive.read("articles/01.json"))
+        assert record["version"] == 2 and record["local"] and not record["approved"]
+        assert record["reason"] == "Независимая рецензия · ожидание квоты"
+        assert not record["checks"][0]["current"]
+        assert record["checks"][0]["file"] == "versions/01-1.txt" in archive.namelist()
+    with db:
+        db.execute(
+            """INSERT INTO editorial_edits(article_id,revision,previous_draft,edited_hash,contributor)
+            VALUES(1,1,?,'fixture','Автор')""",
+            (encode(draft),),
+        )
+    with pytest.raises(Blocked, match="исходный материал"):
+        build(db, cfg, tmp_path / "old", {})

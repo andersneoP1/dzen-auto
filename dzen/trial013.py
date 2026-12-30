@@ -19,6 +19,7 @@ from .editorial import article
 from .providers import InvalidReply, Router
 from .quality import MAX_REVISIONS, process
 from .queue import MOSCOW, Blocked, Deferred
+from .review013 import build
 from .runtime.instance import Instance, active, read_json, write_json
 from .visuals import files, illustrate, inspect_images
 
@@ -152,8 +153,6 @@ def main() -> int:
             write_json(path, reasons)
         else:
             reasons = read_json(path)
-        from .review013 import build
-
         print(build(db, cfg, owner.home / FOLDER, reasons))
     return 0
 

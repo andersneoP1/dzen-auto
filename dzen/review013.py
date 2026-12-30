@@ -159,6 +159,8 @@ def entry(
         ):
             raise Blocked("Нет независимой проверки")
         post.update(make_entry(db, cfg, item, number, bundle))
+        if any(image["origin"] != "cloudflare" for image in post["images"].values()):
+            raise Blocked("В контрольный выпуск нельзя импортировать сторонние кадры")
     checks = report(db, aid)["checks"]
     post.update(
         draft=draft,
@@ -168,18 +170,27 @@ def entry(
         reviewer=row["reviewer"],
         reviewer_model=row["reviewer_model"],
         checks=checks,
+        version=row["revisions"] + (row["state"] != "revision"),
         sha256=hashlib.sha256(row["draft"].encode()).hexdigest(),
     )
     # Незавершённый запрос рецензии не выдаём за результат проверки.
-    if not checks or checks[-1].get("revision") != row["revisions"] and row["state"] == "draft":
-        post["local"] = evaluate(draft, refs, None, [], topic=item.title, preflight=True)
+    if not checks or (checks[-1]["revision"] != row["revisions"] and row["state"] == "draft"):
+        history = [
+            json.loads(r["draft"]) | {"id": r["id"]}
+            for r in db.execute(
+                """SELECT id,draft FROM articles WHERE state='accepted' AND demo=0 AND id!=?
+                   ORDER BY id DESC""",
+                (aid,),
+            )
+        ]
+        post["local"] = evaluate(draft, refs, None, history, topic=item.title, preflight=True)
     for check in checks:
         check["current"] = False
         version = db.execute(
             "SELECT reviewed_draft FROM checks WHERE article_id=? AND revision=?",
             (aid, check["revision"]),
         ).fetchone()[0]
-        if version and version != row["draft"]:
+        if version and check["revision"] + 1 != post["version"]:
             name = f"versions/{number:02}-{check['revision'] + 1}.txt"
             bundle[name] = readable(json.loads(version), "Отклонённая версия · только для разбора")
             check["file"] = name
@@ -202,6 +213,11 @@ def build(db: Connection, cfg: Settings, previous: Path, reasons: dict[str, str]
     old = baseline(previous, bundle)
     for p in posts:
         p["reason"] = reasons.get(CONTROL[p["number"] - 1].slot, "")
+        if p["reason"].startswith("Текст · "):
+            step = {"draft": "Независимая рецензия", "revision": "Доработка", "noted": "План"}
+            p["reason"] = (
+                step.get(p["stage"], "Текст") + " · " + p["reason"].removeprefix("Текст · ")
+            )
         p["ready"] = p["approved"] and all(
             p["images"].get(role, {}).get("scene_ok") is True for role in ROLES
         )
@@ -217,6 +233,17 @@ def build(db: Connection, cfg: Settings, previous: Path, reasons: dict[str, str]
     calls = sum(u["calls"] for u in usage if not u["mock"])
     if mock:
         raise Blocked("Подстановки нельзя включать в контрольный выпуск")
+    totals = {
+        key: sum(r["calls"] for r in usage if r["task"] in tasks)
+        for key, tasks in (
+            ("author", ("outline", "write", "revise")),
+            ("review", ("review",)),
+            ("notes", ("notes",)),
+            ("images", ROLES),
+            ("inspect", ("inspect",)),
+            ("catalogue", ("discover",)),
+        )
+    }
     pairs = [
         dict(
             number=p["number"],
@@ -236,6 +263,7 @@ def build(db: Connection, cfg: Settings, previous: Path, reasons: dict[str, str]
         status="REVIEW" if counts["ready"] == len(CONTROL) else "PARTIAL",
         counts=counts,
         calls=calls,
+        calls_by_role=totals,
         requires_author_review=True,
         usage=usage,
         quotas=BudgetGuard(db, cfg).usage_window(int(time.time())),

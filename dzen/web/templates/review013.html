@@ -74,6 +74,9 @@ footer{margin:2.7rem 0;border-top:1px solid var(--line);border-bottom:0}
 {% for note in a.review.issues + a.review.unsupported %}<blockquote>{{note}}</blockquote>{% endfor %}
 {% else %}<p>Независимая рецензия для этой версии ещё не получена.</p>{% endif %}
 {% for error in a.errors %}<p class="warn">{{error}}</p>{% endfor %}
+{% if a.unsupported %}<details><summary>Фразы для сверки · {{a.unsupported|length}}</summary>
+<p class="dim">Автоматический разбор может ошибиться. Проверьте смысл и основание каждой фразы.</p>
+{% for fragment in a.unsupported %}<blockquote>{{fragment}}</blockquote>{% endfor %}</details>{% endif %}
 <p>Точных выдержек {{a.evidence|selectattr("matched")|list|length}} из {{a.evidence|length}}. Сигналов Humanizer RU — {{a.humanizer.features_total}}.</p>
 {% for note in a.guidance %}<p class="dim">{{note}}</p>{% endfor %}
 {% if a.file is defined %}<p><a href="{{a.file}}">Прочитать отклонённую версию</a> · {{a.reading.characters}} зн.</p>{% endif %}
@@ -108,7 +111,7 @@ footer{margin:2.7rem 0;border-top:1px solid var(--line);border-bottom:0}
 <article class="unit grid" id="article-{{p.number}}">
 <aside class="sidebar"><div class="num">0{{p.number}} / {{p.category}}</div><h3>{{p.format}}</h3>
 <strong class="{{'ok' if p.approved else 'warn'}}">{{'Текст допущен' if p.approved else 'Черновик без допуска' if p.draft else 'Текст не получен'}}</strong>
-{% if p.metrics %}<p>{{p.metrics.characters}} зн. · {{p.metrics.paragraphs}} абз.<br>{{p.metrics.sections}} разд. · {{p.checks|length}} пров.</p>{% endif %}
+{% if p.metrics %}<p>{{p.metrics.characters}} зн. · {{p.metrics.paragraphs}} абз.<br>{{p.metrics.sections}} разд. · версия {{p.version}}</p>{% endif %}
 {% if p.author %}<p>Автор · {{p.author}}<br>{{p.model}}</p>{% endif %}
 {% if p.reviewer %}<p>Рецензент · {{p.reviewer}}<br>{{p.reviewer_model}}</p>{% endif %}
 {% if p.draft %}<a href="articles/0{{p.number}}.txt">Открыть текст</a>{% endif %}
@@ -120,8 +123,8 @@ footer{margin:2.7rem 0;border-top:1px solid var(--line);border-bottom:0}
 {% if p.metrics and p.metrics.arithmetic %}<details><summary>Условная арифметика · {{p.metrics.correct_expressions}}</summary>
 <p>Арифметика проверена только для выделенных формул. Исходные данные условны. Пояснения в том же абзаце требуют отдельного обоснования.</p>
 {% for step in p.metrics.arithmetic %}<blockquote>{{step.expression}}</blockquote><p class="dim">Абзац {{step.paragraph}} · {{ "отдельная формула" if step.standalone else "есть другие фразы, абзац не прошёл проверку формата" }}{% if step.linked is not none %} · {{ "время совпало с предыдущим расчётом" if step.linked else "перенос времени не подтверждён" }}{% endif %}</p>{% endfor %}</details>{% endif %}
-{% if p.local %}<details><summary>Предварительная проверка</summary>{{audit(p.local)}}</details>{% endif %}
-{% for a in p.checks|reverse %}<details><summary>Проверка {{a.revision+1}} · {{a.reviewer or 'локально'}} · {{'допуск' if a.approved else 'замечания'}}</summary><p class="dim">{{a.author}} / {{a.model}}{% if a.reviewer %} → {{a.reviewer}} / {{a.reviewer_model}}{% endif %}</p>{{audit(a)}}</details>{% endfor %}
+{% if p.local %}<details><summary>Текущая версия · предварительная проверка</summary>{{audit(p.local)}}</details>{% endif %}
+{% for a in p.checks|reverse %}<details><summary>{{"Текущая версия" if a.current else "Прежняя версия"}} {{a.revision+1}} · {{a.reviewer or 'локально'}} · {{'допуск' if a.approved else 'замечания'}}</summary><p class="dim">{{a.author}} / {{a.model}}{% if a.reviewer %} → {{a.reviewer}} / {{a.reviewer_model}}{% endif %}</p>{{audit(a)}}</details>{% endfor %}
 {{refs(p)}}
 {% if p.briefs %}<details><summary>Задания для иллюстраций · получено {{p.images|length}} из 2</summary>
 {% for b in p.briefs %}<p><b>{{'Обложка' if b.role=='cover' else 'Внутри текста'}}</b> · {{b.alt}}</p><p class="dim" lang="en">{{b.prompt}}</p>{% endfor %}</details>{% endif %}
@@ -137,6 +140,7 @@ footer{margin:2.7rem 0;border-top:1px solid var(--line);border-bottom:0}
 </section>
 <section class="unit" id="checks"><div class="cap">Рабочий конвейер · 013</div><h2>Запросы к моделям</h2>
 <p>Всего попыток — {{calls}}. Учтены неудачные обращения. Резерв без ответа не доказывает выполнение запроса. Каталог, локальная проверка и генерация учитываются отдельно.</p>
+<p>План, текст и доработки — {{calls_by_role.author}}. Рецензии — {{calls_by_role.review}}. Вопросы локальной модели — {{calls_by_role.notes}}. Создание кадров — {{calls_by_role.images}}, сверка — {{calls_by_role.inspect}}. Каталоги — {{calls_by_role.catalogue}}.</p>
 <div class="scroll" tabindex="0"><table class="ledger"><thead><tr><th>Провайдер</th><th>Модель или маршрут</th><th>Задача</th><th>Исход</th><th>Запросы</th><th>Токены</th></tr></thead><tbody>
 {% for r in usage %}<tr><td>{{r.provider}}</td><td>{{r.reported_model or r.model}}</td><td>{{{"review":"Рецензия","outline":"План","write":"Текст","revise":"Доработка","inspect":"Сверка кадра","discover":"Каталог","notes":"Вопросы","cover":"Обложка","detail":"Иллюстрация"}.get(r.task,r.task)}}</td><td>{{r.outcome}} {{r.reason}}</td><td>{{r.calls}}</td><td>{{r.tokens or "—"}}</td></tr>{% endfor %}
 </tbody></table></div>
