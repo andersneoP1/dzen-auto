@@ -1,7 +1,7 @@
 name: Проверка
 on:
   push:
-    branches: [main, feature/automation-008-010, integration/task-011]
+    branches: [main, feature/automation-008-010, integration/task-011, feature/editorial-013]
   pull_request:
 permissions:
   contents: read
