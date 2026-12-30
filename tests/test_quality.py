@@ -148,3 +148,42 @@ def test_history_is_not_limited_to_first_hundred(db: Connection) -> None:
     result = duplicates(first, [other] * 100 + [first | {"id": 99}], False)
     assert result["compared"] == 101 and result["nearest"]["id"] == 99
     assert result["duplicate"]
+
+
+@pytest.mark.parametrize(
+    "text,valid",
+    [
+        ("Допустим, 12 записей по 3 минуты — это 36 минут.", True),
+        ("В условном примере 24 звонка × 2,5 минуты = 1 час.", True),
+        ("Для примера возьмём 2 часа − 30 минут = 90 минут.", True),
+        ("Условный расчёт. 1 час + 30 секунд = 60,5 минуты.", True),
+        ("В салонах 12 записей по 3 минуты — это 36 минут.", False),
+        ("Допустим, 12 записей по 3 минуты — это 37 минут.", False),
+        ("Допустим, 12 записей по 3 минуты — это 36 часов.", False),
+        ("Допустим, 12,5 записей по 2 минуты — это 25 минут.", False),
+        ("Допустим, 12 записей + 3 минуты = 15 минут.", False),
+        ("Допустим, 12 минут × 3 минуты = 36 минут.", False),
+        ("Допустим, 12 записей по 3 минуты — это 36 минут. Экономия 50%.", False),
+        ("Допустим, 12 записей по 3 минуты — это 36 минут в любом салоне.", False),
+    ],
+)
+def test_conditional_math(text: str, valid: bool) -> None:
+    from dzen.quality import numbers
+
+    draft = dict(
+        title="Заявки", description="", cta="", sections=[dict(heading="Пример", steps=[text])]
+    )
+    data = numbers(draft, {})
+    assert data and all(bool(n["basis"]) == valid for n in data)
+
+
+def test_example_still_needs_review(db: Connection) -> None:
+    from dzen.quality import evaluate
+
+    seed(db)
+    row = verified(db, process(db, SampleWriter(), "x", demo=True))
+    draft = json.loads(row["draft"])
+    refs = [{"url": SAMPLES[0].url, "body": SAMPLES[0].body}]
+    draft["sections"][0]["steps"].append("Допустим, 6 проверок по 2 минуты — это 12 минут.")
+    assert not evaluate(draft, refs, None, [])["approved"]
+    assert evaluate(draft, refs, json.loads(row["review"]), [])["approved"]

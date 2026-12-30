@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from decimal import Decimal
 from sqlite3 import Connection, Row
 from typing import Any
 
@@ -81,14 +82,55 @@ FILLERS = set(
 )
 NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 COUNT = re.compile(r"\b(\d+)\s+(?:шаг(?:а|ов)?|раздел(?:а|ов)?|пункт(?:а|ов)?)\b", re.I)
+_VALUE = r"(?:0|[1-9][0-9]{0,5})(?:[.,][0-9]{1,3})?"
+_TIME = r"секунд(?:а|ы|у)?|минут(?:а|ы|у)?|час(?:а|ов)?"
+_ITEM = r"запис(?:ь|и|ей)|заяв(?:ка|ки|ок|ку)|перенос(?:а|ов)?|диалог(?:а|ов)?|звон(?:ок|ка|ков)|обращени(?:е|я|й)|заказ(?:а|ов)?|провер(?:ка|ки|ок|ку)|повтор(?:а|ов)?"
+_EXAMPLE = re.compile(
+    rf"(?:условный расч[её]т[.:]|допустим,|для примера возьм[её]м|в условном примере)\s+"
+    rf"(?P<a>{_VALUE})\s+(?P<left>{_ITEM}|{_TIME})\s+"
+    rf"(?P<op>×|х|x|\*|по|\+|−|-)\s+(?P<b>{_VALUE})\s+(?P<right>{_TIME})"
+    rf"\s+(?:=|— это|—)\s+(?P<c>{_VALUE})\s+(?P<unit>{_TIME})[.]?",
+    re.I,
+)
+
+
+def example_basis(part: str) -> str | None:
+    """Лишь целый абзац с отмеченными допущениями, единицами и точным итогом."""
+    m = _EXAMPLE.fullmatch(part.strip().lower())
+    if not m:
+        return None
+
+    def seconds(value: str, unit: str) -> Decimal:
+        multiplier = 3600 if unit.startswith("час") else 60 if unit.startswith("мин") else 1
+        return Decimal(value.replace(",", ".")) * multiplier
+
+    a = Decimal(m["a"].replace(",", "."))
+    b = seconds(m["b"], m["right"])
+    result = seconds(m["c"], m["unit"])
+    if not a or not b:
+        return None
+    if m["op"] in ("+", "-", "−"):
+        if not re.fullmatch(_TIME, m["left"]):
+            return None
+        first = seconds(m["a"], m["left"])
+        expected = first + b if m["op"] == "+" else first - b
+    else:
+        if not re.fullmatch(_ITEM, m["left"]) or not m["a"].isdecimal():
+            return None
+        expected = a * b
+    return "условный расчёт, арифметика и единицы проверены" if result == expected else None
 
 
 def numbers(draft: dict, quotes: dict[str, str]) -> list[dict]:
     """Совпадение одной цифры в источнике ещё не подтверждает связанное утверждение."""
     result = []
+    paragraphs = [False, False, False]
+    for section in draft["sections"]:
+        paragraphs.extend([False, *([True] * len(section["steps"]))])
     for position, part in enumerate([draft["title"], *prose(draft)]):
+        basis = example_basis(part) if paragraphs[position] else None
         for match in NUMBER.finditer(part):
-            reason = None
+            reason = basis
             if part in quotes:
                 reason = quotes[part]
             elif position == 0 and any(
@@ -142,6 +184,8 @@ def statements(parts: list[str], quotes: dict[str, str]) -> list[str]:
     """Отмечаем самостоятельное сообщение о результате, даже без чисел."""
     found = []
     for part in parts:
+        if example_basis(part):
+            continue
         for sentence in re.split(r"(?<=[.!?])\s+", part):
             if sentence in quotes or sentence.endswith("?"):
                 continue
@@ -204,7 +248,7 @@ def evaluate(
             errors.append("Нет связи цитаты с задачей статьи")
     digits = numbers(draft, quotes)
     if any(n["basis"] is None for n in digits):
-        errors.append("Обоснуйте числа точной цитатой или количеством разделов")
+        errors.append("Обоснуйте числа цитатой, количеством разделов или верным условным расчётом")
     if any(CLAIM.search(p) for p in [title, *parts] if p not in quotes) or PRIVATE.search(text):
         errors.append("Возможное утверждение вне цитаты или контактные данные")
     unsupported = statements(parts, quotes)
@@ -425,6 +469,10 @@ def process(
                 return aid
             if row["revisions"] < MAX_REVISIONS:
                 review["local"] = errors
+                review["statements"] = details["unsupported"][:5]
+                review["unverified_numbers"] = [
+                    n["number"] for n in details["numbers"] if not n["basis"]
+                ][:10]
                 db.execute(
                     "UPDATE articles SET state='revision',quality=?,review=?,revisions=revisions+1 WHERE id=?",
                     (summary, encode(review), aid),
