@@ -135,7 +135,8 @@ async def render(
                     "UPDATE telegram_panel SET picture=? WHERE owner=?", (sent.message_id, owner)
                 )
     if screen.document:
-        await bot.send_document(owner, attachment(db, cfg, screen.document), protect_content=True)
+        # Комплект владелец должен сохранить на диске для переноса в Студию.
+        await bot.send_document(owner, attachment(db, cfg, screen.document), protect_content=False)
 
 
 def dispatcher(

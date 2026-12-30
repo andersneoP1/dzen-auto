@@ -14,6 +14,7 @@ from . import views as ui
 from .views import STATUS, Rows, Screen, date, excerpt
 
 PROMPTS = {
+    "rewrite": "Что доработать? До 500 знаков. Текст и задание получит облачный редактор. Используйте только публичные сведения. Затем новую версию проверит другая модель.",
     "approve": "Проверьте текст, источники, иллюстрации и ссылку. Опишите личный вклад и проверку. Ответ согласует эту версию.",
     "reject": "Укажите причину отклонения материала.",
     "edit": "Пришлите новый текст одним сообщением до 600 знаков. Только публичные данные. После правок нужна новая рецензия.",
@@ -91,6 +92,8 @@ def submit(db: Connection, base: Settings, action: str, text: str, now: int) -> 
         row = ed.get(db, aid)
         draft = ed.revised(json.loads(row["draft"]), params[0], text)
         ed.edit_draft(db, cfg, aid, rev, draft, at=now)
+    elif kind == "rewrite":
+        ed.request_rewrite(db, aid, rev, text, at=now)
     elif kind in ("approve", "reject"):
         ed.decide(db, cfg, aid, rev, kind == "approve", text, at=now)
     elif kind == "queue":
@@ -252,7 +255,9 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
     if cmd == "fields":
         return field_list(db, aid, rev, int(args[2]) if len(args) > 2 else 0)
     if cmd == "refresh":
-        ed.edit_draft(db, cfg, aid, rev, json.loads(ed.get(db, aid)["draft"]), at=now)
+        ed.edit_draft(
+            db, cfg, aid, rev, json.loads(ed.get(db, aid)["draft"]), at=now, refresh_link=True
+        )
     elif cmd == "review":
         ed.request_review(db, aid, rev, at=now)
     elif cmd == "unqueue":
@@ -288,8 +293,4 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
         rel.verify_studio(db, cfg, aid, rev, args[2], checked=True, at=now)
     else:
         raise Blocked("Неизвестная команда")
-    result = ui.card(db, cfg, aid)
-    if cmd == "review" and control(db)["mode"] != "running":
-        result.text += "\n\nРецензия начнётся после запуска обработки."
-        result.rows.append([("К запуску", "power")])
-    return result
+    return ui.card(db, cfg, aid)

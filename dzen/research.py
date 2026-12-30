@@ -277,5 +277,5 @@ def take(db: Connection, slot: str) -> Row:
         ).fetchone()
 
 
-def plan(db: Connection) -> list[dict]:
-    return _ranked(db)[:100]
+def plan(db: Connection, limit: int | None = 100) -> list[dict]:
+    return _ranked(db)[:limit]

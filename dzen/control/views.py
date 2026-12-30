@@ -155,9 +155,10 @@ def catalog(db: Connection, cfg: Settings, name: str, index: int) -> Screen:
     }
     menu = []
     if name == "topics":
-        for t in plan(db):
+        for t in plan(db, limit=None):
             if t["state"] in ("planned", "held"):
-                menu.append((f"{t['rank']} · {excerpt(t['title'])}", f"topic:{t['id']}:{index}"))
+                mark = "Отложено" if t["state"] == "held" else t["rank"]
+                menu.append((f"{mark} · {excerpt(t['title'])}", f"topic:{t['id']}:{index}"))
     elif name == "jobs":
         for job in db.execute(
             "SELECT * FROM jobs ORDER BY state IN ('done','skipped'),due DESC,id DESC"
@@ -246,6 +247,12 @@ def card(db: Connection, cfg: Settings, aid: int, back: str = "articles") -> Scr
     rev = row["revision"]
     key = f"{aid}:{rev}"
     lines.append(f"Текст v{row['version']} · карточка {rev}")
+    if row["rewrite_note"]:
+        lines[2] = f"\nВ очереди на редактуру · иллюстраций {images}/2"
+        lines.append(excerpt(row["rewrite_note"], 300))
+    if status == "review" and control(db)["mode"] != "running":
+        lines.append("Задание начнётся после запуска обработки.")
+        actions.append([("К запуску", "power")])
     if row["due"]:
         lines.append("План " + date(row["due"]) + " МСК")
     if row["url"]:
@@ -263,12 +270,15 @@ def card(db: Connection, cfg: Settings, aid: int, back: str = "articles") -> Scr
         ).fetchone()
         if check:
             parsed = json.loads(check[0])
-            remarks = parsed["errors"] + (parsed.get("review") or {}).get("issues", [])
+            review = parsed.get("review") or {}
+            remarks = parsed["errors"] + review.get("unsupported", []) + review.get("issues", [])
             lines.extend(excerpt(str(r), 160) for r in remarks[:4])
     if status in ed.EDITABLE:
         actions.append([("Правка", f"fields:{key}"), ("Комментарий", f"ask:edit:{key}:comment")])
     if status in ed.REVIEWABLE:
         actions.append([("На рецензию", f"review:{key}")])
+        if not cfg.demo and ed.remaining_rewrites(db, aid):
+            actions[-1].append(("На доработку", f"ask:rewrite:{key}"))
     if status == "reviewed":
         actions.append([("Согласовать", f"ask:approve:{key}")])
     if status in ed.EDITABLE | {"review"}:

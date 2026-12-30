@@ -9,11 +9,11 @@ from sqlite3 import Connection, Row
 
 from ..config import Settings
 from ..demo import SampleWriter
-from ..editorial import article, encode, prompt, sources, structured, valid_draft
+from ..editorial import STYLES, article, encode, prompt, sources, structured, valid_draft
 from ..privacy import PRIVATE
-from ..providers import InvalidReply, Router, Writer
+from ..providers import TEXT_PROVIDERS, InvalidReply, Reply, Router, Writer
 from ..publishing import PreparedArticle, assemble, compose
-from ..quality import evaluate, sources_hash
+from ..quality import MAX_REVISIONS, evaluate, sources_hash
 from ..queue import Blocked
 
 EDITABLE = {"draft", "changes", "reviewed", "rejected", "approved", "queued"}
@@ -26,8 +26,10 @@ def seconds(at: int | None = None) -> int:
 
 def get(db: Connection, aid: int) -> Row:
     row = db.execute(
-        """SELECT p.*,e.draft,e.target,e.fingerprint FROM publications p
+        """SELECT p.*,e.draft,e.target,e.fingerprint,e.writer,e.writer_model,
+             r.note AS rewrite_note FROM publications p
            JOIN editions e ON e.article_id=p.article_id AND e.version=p.version
+           LEFT JOIN rewrite_requests r ON r.article_id=p.article_id AND r.revision=p.revision
            WHERE p.article_id=?""",
         (aid,),
     ).fetchone()
@@ -111,10 +113,19 @@ def independent(author: str, model: str, reviewer: str, other: str, demo: bool) 
 
 
 def store_version(
-    db: Connection, package: PreparedArticle, number: int, draft: str, contributor: str, now: int
+    db: Connection,
+    package: PreparedArticle,
+    number: int,
+    draft: str,
+    contributor: str,
+    now: int,
+    writer: str,
+    model: str,
+    rewrite_revision: int | None = None,
 ) -> None:
     db.execute(
-        """INSERT INTO editions VALUES(?,?,?,?,?,?,?)""",
+        """INSERT INTO editions(article_id,version,draft,target,fingerprint,contributor,
+           created,writer,writer_model,rewrite_revision) VALUES(?,?,?,?,?,?,?,?,?,?)""",
         (
             package.article_id,
             number,
@@ -123,6 +134,9 @@ def store_version(
             package.fingerprint,
             contributor,
             now,
+            writer,
+            model,
+            rewrite_revision,
         ),
     )
 
@@ -153,7 +167,9 @@ def prepare(db: Connection, cfg: Settings, aid: int, *, at: int | None = None) -
             (aid, base.key, cfg.demo, origin, "reviewed" if checked else "draft", now),
         ).rowcount
         if inserted:
-            store_version(db, base, 1, source["draft"], "Редакция", now)
+            store_version(
+                db, base, 1, source["draft"], "Редакция", now, source["author"], source["model"]
+            )
             event(db, aid)
         row = get(db, aid)
         if row["base_hash"] != origin:
@@ -209,20 +225,41 @@ def revised(draft: dict, field: str, value: str) -> dict:
 
 
 def edit_draft(
-    db: Connection, cfg: Settings, aid: int, expected: int, draft: dict, *, at: int | None = None
+    db: Connection,
+    cfg: Settings,
+    aid: int,
+    expected: int,
+    draft: dict,
+    *,
+    at: int | None = None,
+    rewrite: Reply | None = None,
+    refresh_link: bool = False,
 ) -> Row:
     """Версии для выпуска поверх accepted. В отличие от черновика ядра оригинал уже принят."""
     row = get(db, aid)
-    expect(row, expected, EDITABLE)
+    expect(row, expected, {"review"} if rewrite else EDITABLE)
+    if rewrite and (
+        not row["rewrite_note"]
+        or cfg.demo
+        or rewrite.provider not in TEXT_PROVIDERS
+        or not rewrite.model
+        or draft != structured(rewrite)
+    ):
+        raise Blocked("Нет задания или подтверждённого маршрута редактуры")
     current = package(db, cfg, row)
     source = article(db, aid)
     text = encode(draft)
-    target = assemble(db, cfg, aid).blocks[-1].url
+    previous = json.loads(row["draft"])
+    target = row["target"]
+    if refresh_link:
+        if rewrite or draft != previous:
+            raise Blocked("Обновите ссылку отдельной правкой")
+        target = assemble(db, cfg, aid).blocks[-1].url
     if (
         not valid_draft(draft)
         or len(text) > 7500
         or PRIVATE.search(text)
-        or draft["evidence"] != json.loads(row["draft"])["evidence"]
+        or draft["evidence"] != previous["evidence"]
     ):
         raise Blocked("Проверьте структуру, объём, источники и отсутствие частных данных")
     changed = compose(source, draft, current.images, current.key, target)
@@ -233,11 +270,21 @@ def edit_draft(
         db.execute("BEGIN IMMEDIATE")
         if get(db, aid)["revision"] != expected:
             raise Blocked("Карточка устарела")
-        store_version(db, changed, row["version"] + 1, text, "Автор", now)
+        store_version(
+            db,
+            changed,
+            row["version"] + 1,
+            text,
+            "Облачная редактура" if rewrite else "Автор",
+            now,
+            rewrite.provider if rewrite else row["writer"],
+            rewrite.model if rewrite else row["writer_model"],
+            expected if rewrite else None,
+        )
         return transition(
             db,
             row,
-            "draft",
+            "review" if rewrite else "draft",
             now,
             version=row["version"] + 1,
             author_note=None,
@@ -251,6 +298,54 @@ def request_review(db: Connection, aid: int, expected: int, *, at: int | None = 
     expect(row, expected, REVIEWABLE)
     with db:
         return transition(db, row, "review", seconds(at))
+
+
+def remaining_rewrites(db: Connection, aid: int) -> int:
+    used = db.execute(
+        """SELECT count(*) FROM editions
+            WHERE article_id=? AND rewrite_revision IS NOT NULL""",
+        (aid,),
+    ).fetchone()[0]
+    return max(0, MAX_REVISIONS - article(db, aid)["revisions"] - used)
+
+
+def request_rewrite(
+    db: Connection, aid: int, expected: int, note: str, *, at: int | None = None
+) -> Row:
+    """Поручение автора отдельно от рецензии. Один запрос привязан к одной карточке."""
+    row = get(db, aid)
+    expect(row, expected, REVIEWABLE)
+    if row["demo"]:
+        raise Blocked("В демо доступны ручные правки и учебная рецензия")
+    if not remaining_rewrites(db, aid):
+        raise Blocked("Лимит облачных доработок исчерпан. Доступна авторская правка")
+    note = clean_input(note, 500, 3)
+    with db:
+        pending = transition(db, row, "review", seconds(at), "Запрошена редактура")
+        db.execute("INSERT INTO rewrite_requests VALUES(?,?,?)", (aid, pending["revision"], note))
+        return get(db, aid)
+
+
+def rewrite_copy(db: Connection, cfg: Settings, row: Row, writer: Writer, at: int | None) -> Row:
+    aid = row["article_id"]
+    source = article(db, aid)
+    if cfg.demo or row["demo"] or not remaining_rewrites(db, aid):
+        raise Blocked("Редактура недоступна")
+    context = {
+        "topic": source["topic"],
+        "category": source["category"],
+        "format": source["format"],
+        "composition": STYLES[source["format"]],
+        "sources": sources(db, source["topic_id"]),
+        "previous": json.loads(row["draft"]),
+        "feedback": {
+            "issues": [row["rewrite_note"]],
+            "unsupported": [],
+            "constraint": "Сохрани массив evidence без изменений.",
+        },
+    }
+    reply = writer.ask("revise", prompt("revise", context))
+    return edit_draft(db, cfg, aid, row["revision"], structured(reply), at=at, rewrite=reply)
 
 
 @dataclass(frozen=True)
@@ -299,20 +394,32 @@ def assess_copy(db: Connection, cfg: Settings, row: Row, writer: Writer) -> Revi
                 "article": draft,
             },
         ),
-        exclude=source["author"],
+        exclude=row["writer"],
     )
-    if not independent(source["author"], source["model"], reply.provider, reply.model, cfg.demo):
+    if not independent(row["writer"], row["writer_model"], reply.provider, reply.model, cfg.demo):
         raise Blocked("Нужны другой провайдер и другая модель")
     obj = structured(reply)
     if (
         len(encode(obj)) > 2200
         or type(obj.get("approved")) is not bool
-        or not all(
-            isinstance(obj.get(k), list) and all(isinstance(v, str) for v in obj[k])
-            for k in ("issues", "unsupported")
-        )
+        or PRIVATE.search(encode(obj))
     ):
         raise InvalidReply("Неполная рецензия")
+    for key in ("issues", "unsupported"):
+        remarks = obj.get(key)
+        if not isinstance(remarks, list):
+            raise InvalidReply("Неполная рецензия")
+        for i, remark in enumerate(remarks):
+            if isinstance(remark, str) and remark.strip():
+                continue
+            if (
+                isinstance(remark, dict)
+                and set(remark) == {"fragment", "reason"}
+                and all(isinstance(s, str) and s.strip() for s in remark.values())
+            ):
+                remarks[i] = f"«{remark['fragment']}» — {remark['reason']}"
+            else:
+                raise InvalidReply("Неясное замечание редактора")
     details["review"] = obj
     if not obj["approved"] or obj["issues"] or obj["unsupported"]:
         details["errors"].append("Нет одобрения независимого редактора")
@@ -334,6 +441,8 @@ def review_copy(
     package(db, cfg, row)
     if writer is None:
         writer = SampleWriter() if cfg.demo else Router(db, cfg)
+    if row["rewrite_note"]:
+        return rewrite_copy(db, cfg, row, writer, at)
     result = assess_copy(db, cfg, row, writer)
     package(db, cfg, row)
     now = seconds(at)

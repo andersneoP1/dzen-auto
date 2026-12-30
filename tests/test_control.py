@@ -231,6 +231,7 @@ def test_article_to_handoff_and_album(db: Connection, tmp_path: Path) -> None:
         await chat.click("handoff:1:9")
         assert ed.get(db, 1)["state"] == "handoff"
         await chat.click("pack:1:11")
+        assert chat.transport.methods("sendDocument")[0].protect_content is False
         document = chat.transport.methods("sendDocument")[0].document
         with ZipFile(io.BytesIO(document.data)) as archive:
             assert set(archive.namelist()) == {

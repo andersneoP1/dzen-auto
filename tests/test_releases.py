@@ -288,7 +288,7 @@ def test_reviewer_different_model_and_frozen_target(db: Connection, tmp_path: Pa
     row = ed.prepare(db, cfg, 1)
     new = replace(cfg, contact_url="https://example.org/new")
     assert ed.package(db, new, row).blocks[-1].url == row["target"]
-    edited = ed.edit_draft(db, new, 1, 1, json.loads(row["draft"]))
+    edited = ed.edit_draft(db, new, 1, 1, json.loads(row["draft"]), refresh_link=True)
     assert "/new?" in edited["target"]
     pending = ed.request_review(db, 1, edited["revision"])
 
@@ -304,3 +304,110 @@ def test_reviewer_different_model_and_frozen_target(db: Connection, tmp_path: Pa
         ed.review_copy(db, new, 1, pending["revision"], writer=FixtureWriter())["state"]
         == "reviewed"
     )
+
+
+def test_rewrite_requires_independent_resume(db: Connection, tmp_path: Path) -> None:
+    from dzen.control.actions import route, submit
+    from dzen.providers import InvalidReply
+
+    cfg = fixture_live(db, tmp_path)
+    original = article(db, 1)
+    first = ed.prepare(db, cfg, 1)
+    note = "Уточнить порядок проверки заявки"
+    with pytest.raises(Blocked):
+        ed.request_rewrite(db, 1, 1, "Написать автору sample@example.org")
+    card = route(db, cfg, "card:1", NOW)
+    assert ("На доработку", "ask:rewrite:1:1") in sum(card.rows, [])
+    pending = submit(db, cfg, "rewrite:1:1", note, NOW)
+    assert "редактуру" in pending.text and "К запуску" in str(pending.rows)
+    with pytest.raises(Blocked):
+        ed.request_rewrite(db, 1, 1, note)
+    calls = []
+
+    class Rewrite:
+        def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
+            assert not db.in_transaction and task == "revise"
+            context = json.loads(prompt.split("\nДАННЫЕ\n")[1])
+            assert context["feedback"]["issues"] == [note]
+            calls.append(task)
+            draft = ed.revised(
+                context["previous"],
+                "title",
+                "Как проверить передачу заявки между сайтом и CRM"
+                if len(calls) == 1
+                else "Передача заявки в CRM и контроль статуса",
+            )
+            return Reply(json.dumps(draft, ensure_ascii=False), "gemini", "mock-editor")
+
+    changed = replace(cfg, contact_url="https://example.org/changed")
+    copy = ed.review_copy(db, changed, 1, 2, writer=Rewrite())
+    assert copy["revision"] == 3 and copy["version"] == 2
+    assert (copy["state"], copy["writer"], copy["writer_model"]) == (
+        "review",
+        "gemini",
+        "mock-editor",
+    )
+    assert copy["target"] == first["target"] and copy["rewrite_note"] is None
+    with pytest.raises(Blocked):
+        ed.decide(db, cfg, 1, 3, True, NOTE)
+    with pytest.raises(Blocked):
+        ed.review_copy(db, cfg, 1, 2, writer=Rewrite())
+    with pytest.raises(Blocked, match="модель"):
+        ed.review_copy(db, cfg, 1, 3, writer=FixtureWriter())
+
+    class Reviewer:
+        def __init__(self, remarks: list):
+            self.remarks = remarks
+
+        def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
+            assert task == "review" and exclude == "gemini" and not db.in_transaction
+            return Reply(
+                json.dumps(
+                    {"approved": not self.remarks, "issues": [], "unsupported": self.remarks},
+                    ensure_ascii=False,
+                ),
+                "groq",
+                "mock-independent",
+            )
+
+    with pytest.raises(InvalidReply):
+        ed.review_copy(db, cfg, 1, 3, writer=Reviewer([{"reason": "Нет фрагмента"}]))
+    result = ed.review_copy(
+        db, cfg, 1, 3, writer=Reviewer([{"fragment": "статус", "reason": "Уточните способ сверки"}])
+    )
+    assert result["state"] == "changes"
+    assert "Уточните способ сверки" in route(db, cfg, "card:1", NOW).text
+    ed.request_rewrite(db, 1, 4, note)
+    with closing(connect(tmp_path)) as other:
+        ed.review_copy(other, cfg, 1, 5, writer=Rewrite())
+        assert ed.review_copy(other, cfg, 1, 6, writer=Reviewer([]))["state"] == "reviewed"
+    assert ed.remaining_rewrites(db, 1) == 0
+    with pytest.raises(Blocked, match="Лимит"):
+        ed.request_rewrite(db, 1, 7, note)
+    assert ed.decide(db, cfg, 1, 7, True, NOTE)["state"] == "approved"
+    assert calls == ["revise", "revise"] and article(db, 1) == original
+    assert db.execute("SELECT COUNT(*) FROM editions").fetchone()[0] == 3
+    assert db.execute("SELECT COUNT(*) FROM edition_reviews").fetchone()[0] == 2
+
+
+def test_rewrite_cancelled_before_answer(db: Connection, tmp_path: Path) -> None:
+    cfg = fixture_live(db, tmp_path)
+    row = ed.prepare(db, cfg, 1)
+    ed.request_rewrite(db, 1, 1, "Уточнить название")
+
+    class LateWriter:
+        def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
+            assert not db.in_transaction
+            ed.decide(db, cfg, 1, 2, False, "Отменено автором")
+            draft = ed.revised(
+                json.loads(row["draft"]),
+                "title",
+                "Как проверить передачу заявки между сайтом и CRM",
+            )
+            return Reply(json.dumps(draft), "gemini", "mock-editor")
+
+    with pytest.raises(Blocked):
+        ed.review_copy(db, cfg, 1, 2, writer=LateWriter())
+    assert ed.get(db, 1)["state"] == "rejected"
+    assert ed.get(db, 1)["draft"] == row["draft"]
+    assert db.execute("SELECT COUNT(*) FROM editions").fetchone()[0] == 1

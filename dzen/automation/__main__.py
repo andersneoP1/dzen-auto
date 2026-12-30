@@ -4,12 +4,13 @@ import argparse
 import json
 import sys
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from sqlite3 import Connection, Row
 
 from ..config import Settings, load
 from ..db import connect
 from ..queue import Blocked, Deferred
+from ..runtime.instance import Instance
 from . import editions as ed
 from . import releases as rel
 from .settings import effective
@@ -28,6 +29,7 @@ def arguments() -> argparse.ArgumentParser:
         "preview",
         "history",
         "edit",
+        "rewrite",
         "review",
         "approve",
         "reject",
@@ -48,8 +50,8 @@ def arguments() -> argparse.ArgumentParser:
                 "field", help="title, description, cta, comment, ссылка (link) или 1.0, 1.1…"
             )
             sub.add_argument("text", nargs="?", default="")
-        elif action in ("approve", "reject"):
-            sub.add_argument("note", help="Авторский вклад и проверка или причина отказа")
+        elif action in ("approve", "reject", "rewrite"):
+            sub.add_argument("note", help="Авторский вклад, причина отказа или задание редактору")
         elif action == "queue":
             sub.add_argument("when", help="ГГГГ-ММ-ДД ЧЧ:ММ МСК или now")
         elif action == "studio":
@@ -92,7 +94,7 @@ def execute(args: argparse.Namespace, db: Connection, cfg: Settings) -> object:
                     f"SELECT * FROM {name} WHERE article_id=? ORDER BY rowid", (aid,)
                 )
             ]
-            for name in ("publication_events", "editions", "edition_reviews")
+            for name in ("publication_events", "editions", "edition_reviews", "rewrite_requests")
         }
     if cmd == "preview":
         return str(rel.preview(db, cfg, aid))
@@ -101,7 +103,9 @@ def execute(args: argparse.Namespace, db: Connection, cfg: Settings) -> object:
         draft = json.loads(ed.get(db, aid)["draft"])
         if args.field != "link":
             draft = ed.revised(draft, args.field, args.text)
-        row = ed.edit_draft(db, cfg, aid, rev, draft)
+        row = ed.edit_draft(db, cfg, aid, rev, draft, refresh_link=args.field == "link")
+    elif cmd == "rewrite":
+        row = ed.request_rewrite(db, aid, rev, args.note)
     elif cmd == "review":
         if ed.get(db, aid)["state"] != "review":
             rev = ed.request_review(db, aid, rev)["revision"]
@@ -142,7 +146,8 @@ def main() -> int:
     args = arguments().parse_args()
     try:
         cfg = load(args.demo)
-        with closing(connect(cfg.home)) as db:
+        lock = Instance(cfg.home) if args.command == "review" else nullcontext()
+        with lock, closing(connect(cfg.home)) as db:
             result = execute(args, db, effective(db, cfg))
             print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
