@@ -76,6 +76,25 @@ def test_only_local_notes(db: Connection, tmp_path: Path) -> None:
     )
 
 
+def test_groq_json_only_for_structured_prompts(db: Connection, tmp_path: Path) -> None:
+    seen = []
+
+    def mock(req: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    router = Router(db, configured(tmp_path), httpx.MockTransport(mock), order=("groq",))
+    router.ask("write", "Только JSON")
+    router.ask("probe", "Проверка JSON")
+    assert seen[0]["reasoning_effort"] == "low"
+    assert seen[0]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in seen[1]
+    with pytest.raises(Blocked):
+        router.guard.post(
+            "groq", "write", CATALOG["groq"].url, {}, seen[0] | {"reasoning_effort": "high"}
+        )
+
+
 def test_budget_blocks_price_overrides(db: Connection, tmp_path: Path) -> None:
     guard = BudgetGuard(db, configured(tmp_path))
     for provider, body in (
@@ -164,3 +183,37 @@ def test_bad_routing_and_nonzero_cost_stop(db: Connection, tmp_path: Path) -> No
     with pytest.raises(Blocked):
         BudgetGuard(db, cfg).reserve("groq", "write")
     assert db.execute("SELECT count(*) FROM usage").fetchone()[0] == 1
+
+
+def test_workers_series_uses_one_rolling_window(
+    db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from dzen.providers import SERIES_CF_ATTEMPTS
+
+    now = [100000]
+    monkeypatch.setattr("dzen.providers.time.time", lambda: now[0])
+    cfg = Settings(
+        tmp_path,
+        keys={"cloudflare": "test", "account": "a" * 32},
+        confirmed=frozenset({"cloudflare"}),
+        cf_rights=True,
+    )
+    normal = BudgetGuard(db, cfg)
+    batch = BudgetGuard(db, replace(cfg, scope="007.2"))
+    assert not BudgetGuard(db, replace(cfg, scope="007.2", cf_rights=False)).enabled("cloudflare")
+    for i in range(SERIES_CF_ATTEMPTS):
+        if i == CATALOG["cloudflare"].daily:
+            with pytest.raises(Unavailable):
+                normal.reserve("cloudflare", "cover")
+        (normal if i < 2 else batch).reserve("cloudflare", "discover" if i == 0 else "cover")
+        if i == 3:
+            with pytest.raises(Unavailable):
+                batch.reserve("cloudflare", "detail")
+        if (i + 1) % 4 == 0:
+            now[0] += 61
+    with pytest.raises(Unavailable) as err:
+        batch.reserve("cloudflare", "detail")
+    assert err.value.until == 100000 + 86400
+    assert SERIES_CF_ATTEMPTS * (4 * 4.8 + 4 * 9.6) < 1000

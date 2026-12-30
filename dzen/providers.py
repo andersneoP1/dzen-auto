@@ -71,6 +71,9 @@ class InvalidReply(Unavailable):
 
 TEXT_PROVIDERS = ("openrouter", "gemini", "groq")
 TASKS = {"outline", "write", "review", "revise", "probe"}
+# Выпуск из пяти материалов. При 1024×1024 и четырёх шагах FLUX.1 schnell
+# расчёт для 16 кадров составляет 921,6 нейрона из 10 000 на Workers Free.
+SERIES_CF_ATTEMPTS = 16
 
 
 def free_route() -> dict[str, Any]:
@@ -93,7 +96,12 @@ def allowed(name: str, task: str, body: dict[str, Any]) -> bool:
     """Закрытый перечень параметров исключает дополнительные модели и платные инструменты."""
     if name == "cloudflare":
         return (
-            task in ("cover", "detail") and set(body) == {"prompt", "steps"} and body["steps"] == 4
+            task in ("cover", "detail")
+            and set(body) == {"prompt", "steps"}
+            and body["steps"] == 4
+            and isinstance(body["prompt"], str)
+            and 1 <= len(body["prompt"]) <= 2048
+            and not PRIVATE.search(body["prompt"])
         )
     if name == "ollama":
         return (
@@ -124,11 +132,16 @@ def allowed(name: str, task: str, body: dict[str, Any]) -> bool:
             and body["provider"] == free_route()
             and body["max_tokens"] == 4096
         )
-    return (
-        name == "groq"
-        and set(body) == {"model", "messages", "max_completion_tokens"}
-        and body["max_completion_tokens"] == 4096
-    )
+    fields = {"model", "messages", "max_completion_tokens"}
+    if "response_format" in body:
+        if (
+            task == "probe"
+            or body["response_format"] != {"type": "json_object"}
+            or body.get("reasoning_effort") != "low"
+        ):
+            return False
+        fields.update(("response_format", "reasoning_effort"))
+    return name == "groq" and set(body) == fields and body["max_completion_tokens"] == 4096
 
 
 class BudgetGuard:
@@ -141,6 +154,10 @@ class BudgetGuard:
             return False
         if name == "ollama":
             return True
+        if name == "cloudflare" and not (
+            self.cfg.cf_rights and re.fullmatch("[0-9a-f]{32}", self.cfg.keys.get("account", ""))
+        ):
+            return False
         return name in self.cfg.confirmed and bool(self.cfg.keys.get(name, "").strip())
 
     def reserve(self, name: str, task: str) -> int:
@@ -167,7 +184,14 @@ class BudgetGuard:
                 ).fetchone()[0]
                 or 0
             )
-            for window, limit in ((60, spec.minute), (86400, spec.daily)):
+            daily = spec.daily
+            if (
+                name == "cloudflare"
+                and self.cfg.scope == "007.2"
+                and spec.model == "@cf/black-forest-labs/flux-1-schnell"
+            ):
+                daily = SERIES_CF_ATTEMPTS
+            for window, limit in ((60, spec.minute), (86400, daily)):
                 if len(starts) >= limit:
                     cooldown = max(cooldown, starts[limit - 1] + window)
             if cooldown > now:
@@ -346,6 +370,8 @@ class Router:
             body["max_completion_tokens" if name == "groq" else "max_tokens"] = 4096
             if name == "openrouter":
                 body["provider"] = free_route()
+            elif name == "groq" and task != "probe" and "json" in prompt.lower():
+                body.update(response_format={"type": "json_object"}, reasoning_effort="low")
         req, out = self.guard.post(name, task, spec.url, headers, body, self.transport)
         try:
             if name == "gemini":
