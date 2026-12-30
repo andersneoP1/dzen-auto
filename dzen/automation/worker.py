@@ -14,8 +14,8 @@ def recheck(db: Connection, cfg: Settings, now: int) -> bool:
     pending = db.execute(
         """SELECT p.article_id,p.revision,coalesce(w.attempts,0) attempts
         FROM publications p LEFT JOIN review_wait w ON p.article_id=w.article_id AND p.revision=w.revision
-        WHERE state='review' AND coalesce(w.due,0)<=? ORDER BY updated LIMIT 1""",
-        (now,),
+        WHERE p.state='review' AND p.demo=? AND coalesce(w.due,0)<=? ORDER BY updated LIMIT 1""",
+        (cfg.demo, now),
     ).fetchone()
     if not pending:
         return False

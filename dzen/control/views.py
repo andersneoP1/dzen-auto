@@ -162,7 +162,8 @@ def catalog(db: Connection, cfg: Settings, name: str, index: int) -> Screen:
                 menu.append((f"{mark} · {excerpt(t['title'])}", f"topic:{t['id']}:{index}"))
     elif name == "jobs":
         for job in db.execute(
-            "SELECT * FROM jobs ORDER BY state IN ('done','skipped'),due DESC,id DESC"
+            """SELECT * FROM jobs ORDER BY state='failed' DESC, state='running' DESC,
+               state IN ('done','skipped'),due DESC,id DESC"""
         ):
             menu.append(
                 (
@@ -174,7 +175,9 @@ def catalog(db: Connection, cfg: Settings, name: str, index: int) -> Screen:
         rows = db.execute("""SELECT created,component,error,repeats FROM control_errors
            UNION ALL SELECT coalesce(completed,due),'Задание '||id,error,1 FROM jobs
                              WHERE error IS NOT NULL AND error NOT IN ('Interval','MissedSlot','DailyReduced')
-           UNION ALL SELECT started,provider,outcome,1 FROM usage WHERE outcome NOT IN ('ok','reserved')
+           UNION ALL SELECT started,provider||' · '||task,
+                    outcome||CASE WHEN reason!='' THEN ' · '||reason ELSE '' END,1
+                    FROM usage WHERE outcome NOT IN ('ok','reserved')
            UNION ALL SELECT due,'Рецензия '||article_id,error,1 FROM review_wait
            ORDER BY 1 DESC LIMIT 100""").fetchall()
         nav = pages((len(rows) + PAGE - 1) // PAGE, index, name)
@@ -188,7 +191,7 @@ def catalog(db: Connection, cfg: Settings, name: str, index: int) -> Screen:
         )
     else:
         query = """SELECT a.id,coalesce(json_extract(e.draft,'$.title'),json_extract(a.draft,'$.title'),t.title) title,
-          coalesce(p.state,a.state) status,coalesce(p.published,p.due) moment,
+          coalesce(p.state,a.state) status,p.article_id publication,coalesce(p.published,p.due) moment,
           (SELECT count(*) FROM assets WHERE article_id=a.id) images
           FROM articles a JOIN topics t ON a.topic_id=t.id LEFT JOIN publications p ON a.id=p.article_id
           LEFT JOIN editions e ON e.article_id=p.article_id AND e.version=p.version
@@ -201,6 +204,8 @@ def catalog(db: Connection, cfg: Settings, name: str, index: int) -> Screen:
             aid = a["id"]
             action = f"card:{aid}:{name}:{index}"
             tag = STATUS[a["status"]]
+            if a["status"] == "reviewed" and a["publication"] is None:
+                tag = "Ожидает локальной проверки"
             if name == "pubs":
                 tag = date(a["moment"]) + " · " + tag
             elif name == "images":

@@ -1,0 +1,193 @@
+"""Переходы по видимым кнопкам пульта через диспетчер aiogram без Telegram API."""
+
+import asyncio
+import json
+from pathlib import Path
+from sqlite3 import Connection
+
+from dzen.automation import editions as ed
+from dzen.automation.releases import local
+from dzen.automation.settings import control, effective, setting
+from dzen.automation.worker import recheck
+from dzen.config import Settings
+from dzen.control.notifications import collect, deliver
+from dzen.pipeline import demo
+from dzen.queue import claim, enqueue
+from tests.fixtures import fixture_live
+from tests.test_control import NOW, OWNER, Chat
+
+
+def actions(chat: Chat) -> dict[str, str]:
+    return {
+        button.callback_data: button.text
+        for line in chat.panel.reply_markup.inline_keyboard
+        for button in line
+    }
+
+
+async def press(chat: Chat, key: str) -> None:
+    assert key in actions(chat), (key, actions(chat), chat.panel.text)
+    await chat.click(key)
+
+
+def test_reports_quota_and_all_service_links(db: Connection, tmp_path: Path) -> None:
+    cfg = Settings(tmp_path, keys={"groq": "fixture"}, confirmed=frozenset({"groq"}))
+    chat = Chat(db, cfg)
+
+    async def test() -> None:
+        await chat.send("/start")
+        await press(chat, "settings")
+        await press(chat, "reports:1:0")
+        await press(chat, "adaptive:2:0")
+        assert not control(db)["reports"] and not control(db)["adaptive"]
+        await press(chat, "reports:3:1")
+        await press(chat, "adaptive:4:1")
+        for rev, slug in enumerate(("crm", "booking", "integration", "process"), 5):
+            await press(chat, f"ask:link:{rev}:{slug}")
+            await chat.send("https://example.org/" + slug)
+        assert len(effective(db, cfg).service_urls) == 4
+        await press(chat, "quota")
+        await press(chat, "provider:9:groq")
+        assert "groq · отключён" in chat.panel.text
+        await press(chat, "provider:10:groq")
+        assert effective(db, cfg).confirmed == {"groq"}
+        await chat.send("/status")
+        await press(chat, "summary")
+        await press(chat, "home")
+        await press(chat, "stats")
+        for unit in ("day", "week", "month"):
+            await press(chat, f"stats:{unit}:0")
+            await press(chat, f"stats:{unit}:1")
+            for topic in ("groups", "topics", "quality", "models"):
+                await press(chat, f"detail:{unit}:1:{topic}:0")
+                await press(chat, f"stats:{unit}:1")
+            await press(chat, f"stats:{unit}:0")
+        assert not db.execute("SELECT 1 FROM control_errors").fetchone()
+
+    asyncio.run(test())
+
+
+def test_retry_old_unassigned_job_retains_identity(db: Connection, tmp_path: Path) -> None:
+    cfg = Settings(tmp_path)
+    chat = Chat(db, cfg)
+    name = "2030-03-31-1"
+    enqueue(db, "produce", name, {"slot": name}, NOW - 86400)
+    with db:
+        db.execute(
+            "UPDATE jobs SET state='failed',attempts=1,due=?,error='Blocked'", (NOW - 80000,)
+        )
+    for i in range(10):
+        enqueue(db, "check", f"future{i}", {}, NOW + 3600 + i)
+
+    async def test() -> None:
+        await chat.send("/menu")
+        await press(chat, "errors")
+        await press(chat, "jobs")
+        await press(chat, "jobs:1")
+        await press(chat, "jobs:2")
+        await press(chat, "jobs:1")
+        await press(chat, "jobs:0")
+        await press(chat, "job:1:0")
+        key = f"retry:1:1:{NOW - 80000}"
+        await press(chat, key)
+        assert "Ожидает" in chat.panel.text
+        await chat.click(key)
+        assert "изменилось" in chat.panel.text
+        job = claim(db, NOW, cfg.interval, cfg.daily)
+        assert job and job["id"] == 1 and job["unique_key"] == name
+        assert json.loads(job["payload"]) == {"slot": name}
+        assert not db.execute("SELECT 1 FROM control_errors").fetchone()
+
+    asyncio.run(test())
+
+
+def test_studio_and_link_refresh_require_current_version(db: Connection, tmp_path: Path) -> None:
+    cfg = fixture_live(db, tmp_path)
+    original = ed.prepare(db, cfg, 1, at=NOW)
+    ed.prepare(db, cfg, 2, at=NOW)
+    chat = Chat(db, cfg)
+
+    async def test() -> None:
+        await chat.send("/start")
+        await press(chat, "settings")
+        await press(chat, "ask:link:1:crm")
+        await chat.send("https://example.org/new-service")
+        await press(chat, "home")
+        await press(chat, "pubs")
+        await press(chat, "card:1:pubs:0")
+        await press(chat, "fields:1:1")
+        await press(chat, "refresh:1:1")
+        assert ed.get(db, 1)["version"] == 2
+        assert ed.get(db, 1)["target"].startswith("https://example.org/new-service?")
+        assert original["target"] != ed.get(db, 1)["target"]
+        await chat.click("ask:approve:1:2")
+        assert "Состояние изменилось" in chat.panel.text
+        await chat.click("studio:1:2")
+        assert "Состояние изменилось" in chat.panel.text
+        await chat.click("card:1")
+        await press(chat, "fields:1:2")
+        await press(chat, "ask:edit:1:2:description")
+        await chat.send("/cancel")
+        await chat.click("ask:edit:1:2:cta")
+        chat.now += 600
+        await chat.send("Этот ввод уже просрочен")
+        assert ed.get(db, 1)["version"] == 2
+        await chat.click("card:2")
+        await press(chat, "ask:approve:2:1")
+        await chat.send("Учебный пример, сверены ссылки и изображения.")
+        await press(chat, "ask:queue:2:2")
+        await chat.send(local(chat.now).strftime("%Y-%m-%d %H:%M"))
+        # Имитируем завершение процесса перед локальной записью.
+        with db:
+            ed.transition(db, ed.get(db, 2), "sending", chat.now, adapter="manual")
+        await chat.click("card:2")
+        await press(chat, "recover:2:4")
+        assert ed.get(db, 2)["state"] == "handoff"
+        await press(chat, "studio:2:5")
+        await press(chat, "confirm:2:5:processing")
+        await press(chat, "studio:2:6")
+        await press(chat, "confirm:2:6:blocked")
+        assert ed.get(db, 2)["state"] == "blocked" and ed.get(db, 2)["published"] is None
+        await chat.click("studio:2:5")
+        assert "Состояние изменилось" in chat.panel.text
+        await chat.click("card:2")
+        await press(chat, "studio:2:7")
+        await press(chat, "confirm:2:7:studio_draft")
+        assert ed.get(db, 2)["state"] == "studio_draft"
+        assert not db.execute("SELECT 1 FROM control_errors").fetchone()
+
+    asyncio.run(test())
+
+
+def test_expired_quota_notice_is_retired_and_can_recur(db: Connection, tmp_path: Path) -> None:
+    cfg = Settings(tmp_path, keys={"groq": "test"}, confirmed=frozenset({"groq"}))
+    setting(db, cfg, 1, "reports", "0")
+    chat = Chat(db, cfg)
+    with db:
+        db.execute(
+            """INSERT INTO usage(provider,model,task,started,outcome,cooldown)
+                    VALUES('groq','mock','review',?,'429',?)""",
+            (NOW - 1, NOW + 60),
+        )
+    collect(db, cfg, NOW)
+    collect(db, cfg, NOW + 60)
+    assert not asyncio.run(deliver(db, chat.bot, OWNER, NOW + 60))
+    with db:
+        db.execute("UPDATE usage SET cooldown=?", (NOW + 180,))
+    collect(db, cfg, NOW + 61)
+    assert asyncio.run(deliver(db, chat.bot, OWNER, NOW + 61))
+    collect(db, cfg, NOW + 62)
+    assert not asyncio.run(deliver(db, chat.bot, OWNER, NOW + 62))
+    assert len(chat.transport.methods("sendMessage")) == 1
+    assert "09:03" in chat.transport.calls[0].text
+
+
+def test_demo_review_not_picked_up_in_live_mode(db: Connection, tmp_path: Path) -> None:
+    cfg = Settings(tmp_path, demo=True)
+    demo(db, cfg)
+    ed.prepare(db, cfg, 1)
+    ed.request_review(db, 1, 1)
+    assert not recheck(db, Settings(tmp_path), NOW)
+    assert ed.get(db, 1)["state"] == "review"
+    assert recheck(db, cfg, NOW)
+    assert ed.get(db, 1)["state"] == "reviewed"

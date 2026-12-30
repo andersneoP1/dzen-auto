@@ -9,7 +9,7 @@ from ..automation.adapters import editor_text
 from ..automation.settings import control, effective, setting
 from ..config import SERVICES, Settings
 from ..editorial import article
-from ..queue import Blocked
+from ..queue import GRACE, Blocked
 from . import views as ui
 from .views import STATUS, Rows, Screen, date, excerpt
 
@@ -62,6 +62,20 @@ def prompt(db: Connection, action: str) -> Screen:
         row = ed.get(db, aid)
         if int(second) != row["revision"]:
             raise Blocked("Устаревшая карточка")
+        states = {
+            "approve": {"reviewed"},
+            "reject": ed.EDITABLE | {"review"},
+            "rewrite": ed.REVIEWABLE,
+            "edit": ed.EDITABLE,
+            "queue": {"approved", "queued"},
+            "scheduled": rel.PENDING | {"blocked"},
+            "published": rel.PENDING | {"blocked"},
+        }
+        ed.expect(row, int(second), states[kind])
+        if kind in ("published", "scheduled") and (row["demo"] or row["adapter"] != "manual"):
+            raise Blocked("Сверка доступна только при ручной передаче в рабочем режиме")
+        if kind == "rewrite" and (row["demo"] or not ed.remaining_rewrites(db, aid)):
+            raise Blocked("Облачная доработка недоступна")
         back = f"card:{aid}"
         label = f"№{aid} · версия {row['version']}\n\n" + label
         if kind == "edit":
@@ -236,9 +250,14 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
     if cmd == "retry":
         with db:
             if not db.execute(
-                """UPDATE jobs SET state='ready',due=?,attempts=0,error=NULL
-                      WHERE id=? AND state='failed' AND attempts=? AND due=?""",
-                (now, aid, int(args[1]), int(args[2])),
+                # Явный повтор после исправления доступа даёт незанятому заданию новое окно.
+                # Идентификатор, ключ слота и уже выбранная тема сохраняются.
+                """UPDATE jobs SET state='ready',due=?,attempts=0,error=NULL,
+                    scheduled=CASE WHEN kind='produce' AND scheduled<=?
+                    AND NOT EXISTS (SELECT 1 FROM topics WHERE slot=json_extract(jobs.payload,'$.slot'))
+                    THEN ? ELSE scheduled END
+                    WHERE id=? AND state='failed' AND attempts=? AND due=?""",
+                (now, now - GRACE, now, aid, int(args[1]), int(args[2])),
             ).rowcount:
                 raise Blocked("Задание уже изменилось")
         return job(db, aid, 0)
@@ -286,6 +305,10 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
         result.document = aid
         return result
     elif cmd == "studio":
+        row = ed.get(db, aid)
+        ed.expect(row, rev, rel.PENDING | {"blocked"})
+        if cfg.demo or row["demo"] or row["adapter"] != "manual":
+            raise Blocked("Сверка доступна только при ручной передаче в рабочем режиме")
         return Screen(
             "Подтверждаю сверку материала в Студии. Какой статус указан?",
             [

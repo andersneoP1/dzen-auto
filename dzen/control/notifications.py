@@ -1,5 +1,6 @@
 """Короткие отчёты и очередь событий. Текст ответов провайдеров не пересылается."""
 
+import json
 from sqlite3 import Connection
 
 from aiogram import Bot
@@ -137,14 +138,29 @@ def collect(db: Connection, cfg: Settings, now: int) -> None:
             key = f"report:{period}:{day.date()}"
             if not db.execute("SELECT 1 FROM notifications WHERE event=?", (key,)).fetchone():
                 notify(db, key, digest(db, cfg, period, now, True), now)
+    # При длинной паузе Telegram лимит нередко успевает восстановиться.
+    active = {}
     for q in quota(db, cfg, now):
+        key = f"quota:{q['provider']}:{day.date()}"
         if q["enabled"] and (not q["left"] or not q["left_minute"] or q["pause"]):
             extra = (
                 "Пауза до " + date(q["pause"]) + " МСК"
                 if q["pause"]
                 else ("Лимит за 24 часа исчерпан" if not q["left"] else "Минутный лимит исчерпан")
             )
-            notify(db, f"quota:{q['provider']}:{day.date()}", f"{q['provider']} · {extra}", now)
+            active[key] = f"{q['provider']} · {extra}"
+    with db:
+        db.executemany(
+            """INSERT INTO notifications(event,body,created,due) VALUES(?,?,?,?)
+               ON CONFLICT(event) DO UPDATE SET body=excluded.body,retired=NULL
+               WHERE state='ready' AND (body!=excluded.body OR retired IS NOT NULL)""",
+            [(key, body, now, now) for key, body in active.items()],
+        )
+        db.execute(
+            """UPDATE notifications SET retired=? WHERE state='ready' AND retired IS NULL
+               AND event LIKE 'quota:%' AND event NOT IN (SELECT value FROM json_each(?))""",
+            (now, json.dumps(list(active))),
+        )
     if db.execute("SELECT 1 FROM usage WHERE outcome='budget_violation'").fetchone():
         notify(
             db,
