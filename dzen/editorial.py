@@ -1,4 +1,6 @@
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from sqlite3 import Connection, Row
 from typing import Any
@@ -229,6 +231,16 @@ def ask_json(
     return reply, obj
 
 
+@contextmanager
+def unchanged(db: Connection, previous: Row, refs: list[dict[str, str]]) -> Iterator[None]:
+    """После сетевого вызова коротко захватываем запись и сверяем исходную версию."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if article(db, previous["id"]) != previous or sources(db, previous["topic_id"]) != refs:
+            raise Blocked("Черновик или источники изменились во время запроса")
+        yield
+
+
 def prepare(
     db: Connection,
     writer: Writer,
@@ -296,19 +308,19 @@ def prepare(
             notes = ""
         if PRIVATE.search(notes):
             notes = ""
-        with db:
+        with unchanged(db, row, refs):
             db.execute("UPDATE articles SET state='noted',notes=? WHERE id=?", (notes, aid))
-        row = article(db, aid)
+            row = article(db, aid)
     if notes_only:
         return aid
     if row["state"] == "noted":
         _, outline = ask_json(writer, "outline", ctx | {"notes": row["notes"]}, demo=demo)
-        with db:
+        with unchanged(db, row, refs):
             db.execute(
                 "UPDATE articles SET state='outlined',outline=? WHERE id=?",
                 (encode(outline), aid),
             )
-        row = article(db, aid)
+            row = article(db, aid)
     ctx["outline"] = json.loads(row["outline"])
     if row["state"] in ("outlined", "revision"):
         task = "write"
@@ -318,13 +330,22 @@ def prepare(
             # Для доработки есть сам черновик. Сохраняем цитаты и текст целиком.
             ctx.pop("outline")
         response, draft = ask_json(writer, task, ctx, demo=demo)
-        with db:
+        with unchanged(db, row, refs):
+            if task == "revise":
+                # В старых снимках ожидающая доработки версия сохранилась только в articles.
+                if not db.execute(
+                    """UPDATE checks SET reviewed_draft=coalesce(reviewed_draft,?)
+                    WHERE article_id=? AND revision=?
+                    AND (reviewed_draft IS NULL OR reviewed_draft=?)""",
+                    (row["draft"], aid, row["revisions"] - 1, row["draft"]),
+                ).rowcount:
+                    raise Blocked("Нет разбора исходной версии для доработки")
             db.execute(
                 """UPDATE articles SET state='draft',draft=?,author=?,model=?,reviewer=NULL,review=NULL,reviewer_model=NULL
              WHERE id=?""",
                 (encode(draft), response.provider, response.model, aid),
             )
-        row = article(db, aid)
+            row = article(db, aid)
     if draft_only:
         return aid
     review, obj = ask_json(
@@ -340,11 +361,10 @@ def prepare(
         model=row["model"],
         demo=demo,
     )
-    with db:
-        if not db.execute(
+    with unchanged(db, row, refs):
+        db.execute(
             """UPDATE articles SET state='reviewed',reviewer=?,review=?,reviewer_model=?
-               WHERE id=? AND draft=? AND state='draft'""",
-            (review.provider, encode(obj), review.model, aid, row["draft"]),
-        ).rowcount:
-            raise Blocked("Черновик изменился во время рецензии")
+               WHERE id=?""",
+            (review.provider, encode(obj), review.model, aid),
+        )
     return aid

@@ -598,8 +598,8 @@ def process(
             if refs != sources(db, row["topic_id"]):
                 raise Blocked("Источники изменены во время проверки")
             db.execute(
-                "INSERT INTO checks(article_id,revision,report) VALUES(?,?,?)",
-                (aid, row["revisions"], encode(details)),
+                "INSERT INTO checks(article_id,revision,report,reviewed_draft) VALUES(?,?,?,?)",
+                (aid, row["revisions"], encode(details), row["draft"] if errors else None),
             )
             if not errors:
                 db.execute(

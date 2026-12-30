@@ -127,3 +127,61 @@ def test_edit_requires_unreviewed_cloud_draft(db: Connection) -> None:
     assert row["state"] == "draft" and row["review"] is None and row["revisions"] == 1
     assert db.execute("SELECT COUNT(*) FROM checks").fetchone()[0] == 1
     assert db.execute("SELECT COUNT(*) FROM editorial_edits").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_automatic_rewrite_archives_the_reviewed_text_and_preserves_owner_changes(
+    db: Connection, concurrent: bool
+) -> None:
+    from dzen.editorial import encode
+    from dzen.quality import edit_draft, process, report
+    from tests.fixtures import FixtureWriter
+
+    seed(db)
+
+    class Reject(FixtureWriter):
+        def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
+            assert not db.in_transaction
+            if task == "review":
+                return Reply(
+                    encode({"approved": False, "issues": ["Уточнить действие"], "unsupported": []}),
+                    "gemini",
+                    "mock-review",
+                )
+            return super().ask(task, prompt, exclude=exclude)
+
+    aid = process(db, Reject(), "slot", single_pass=True)
+    before = article(db, aid)
+    assert before["state"] == "revision"
+    original = before["draft"]
+    owner = json.loads(original) | {"cta": "Обсудите схему приёма заказов без личных данных."}
+    cloud = json.loads(original) | {"cta": "Обсудите обезличенный пример на консультации."}
+    assert db.execute("SELECT reviewed_draft FROM checks").fetchone()[0] == original
+    if not concurrent:
+        # Версия 007.2 могла ждать доработки ещё до появления столбца reviewed_draft.
+        with db:
+            db.execute("UPDATE checks SET reviewed_draft=NULL")
+
+    class Writer(FixtureWriter):
+        def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
+            assert not db.in_transaction
+            if task == "revise":
+                if concurrent:
+                    edit_draft(db, aid, original, owner, contributor="Автор", revision=True)
+                return Reply(encode(cloud), "groq", "mock-writer")
+            assert task == "review" and exclude == "groq"
+            return super().ask(task, prompt, exclude=exclude)
+
+    if concurrent:
+        with pytest.raises(Blocked, match="изменились"):
+            process(db, Writer(), "slot")
+        assert article(db, aid)["state"] == "draft"
+        assert article(db, aid)["draft"] == encode(owner)
+        assert not db.in_transaction
+    assert process(db, Writer(), "slot") == aid
+    final = article(db, aid)
+    assert final["draft"] == encode(owner if concurrent else cloud)
+    assert final["state"] == "accepted" and final["reviewer"] == "gemini"
+    checks = db.execute("SELECT reviewed_draft FROM checks ORDER BY revision")
+    assert [r[0] for r in checks] == [original, None]
+    assert all("reviewed_draft" not in check for check in report(db, aid)["checks"])
