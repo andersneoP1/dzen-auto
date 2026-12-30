@@ -11,6 +11,7 @@ from typing import Any
 
 from .config import Settings, load
 from .db import backup, connect
+from .providers import Router
 from .queue import Blocked, enqueue, schedule, work
 
 
@@ -24,7 +25,21 @@ def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any
 
 def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     cmd = args.command
-    if cmd == "init":
+    if cmd == "usage":
+        for row in db.execute(
+            "SELECT provider,model,outcome,count(*) AS calls,sum(tokens) AS tokens FROM usage GROUP BY provider,model,outcome"
+        ):
+            print(json.dumps(dict(row)))
+    elif cmd == "qwen":
+        print(
+            Router(db, cfg)
+            .ask(
+                "notes",
+                "Назови кратко по-русски два вопроса владельцу бизнеса перед внедрением CRM.",
+            )
+            .text
+        )
+    elif cmd == "init":
         print("Схема", db.execute("PRAGMA user_version").fetchone()[0])
     elif cmd == "backup":
         print(backup(db, cfg.home))
@@ -60,7 +75,7 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m dzen", description="Локальная редакция")
     sub = parser.add_subparsers(dest="command", required=True)
-    for cmd in ("init", "backup", "status", "check", "schedule", "work", "serve"):
+    for cmd in ("usage", "qwen", "init", "backup", "status", "check", "schedule", "work", "serve"):
         sub.add_parser(cmd)
     sub.add_parser("retry").add_argument("id", type=int)
     args = parser.parse_args()
