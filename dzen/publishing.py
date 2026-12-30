@@ -1,11 +1,11 @@
-"""Контракт статьи и граница будущего адаптера. Внешней отправки здесь нет."""
+"""Контракт статьи и адаптеров. Внешней отправки здесь нет."""
 
 import hashlib
 import json
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
-from sqlite3 import Connection
+from sqlite3 import Connection, Row
 from tempfile import NamedTemporaryFile
 from typing import Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -116,6 +116,13 @@ def assemble(db: Connection, cfg: Settings, aid: int) -> PreparedArticle:
         for role in ROLES
         for asset, path in [assets[role]]
     )
+    return compose(row, draft, images, key, target)
+
+
+def compose(
+    row: Row, draft: dict, images: tuple[Illustration, ...], key: str, target: str
+) -> PreparedArticle:
+    """Единая раскладка неизменяемого оригинала и рабочих авторских версий."""
     blocks = [Block("image", role="cover")]
     for index, section in enumerate(draft["sections"], 1):
         blocks.append(Block("heading", section["heading"]))
@@ -126,13 +133,13 @@ def assemble(db: Connection, cfg: Settings, aid: int) -> PreparedArticle:
     blocks.extend(Block("quote", e["quote"], e["url"]) for e in draft["evidence"])
     blocks.append(Block("cta", draft["cta"], target))
     return PreparedArticle(
-        aid,
+        row["id"],
         key,
-        cfg.demo,
+        bool(row["demo"]),
         row["created"],
         draft["title"],
         draft["description"],
-        category,
+        row["category"],
         row["format"],
         tuple(blocks),
         images,
