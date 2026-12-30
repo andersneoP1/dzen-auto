@@ -50,6 +50,8 @@ class Reply:
     text: str
     provider: str
     model: str
+    tokens: int | None = None
+    reported_model: str | None = None
 
 
 class Writer(Protocol):
@@ -294,4 +296,9 @@ class Router:
             self.guard.finish(req, "invalid_schema")
             raise InvalidReply from None
         self.guard.finish(req, "ok", tokens)
-        return Reply(content.strip(), name, out.get("model") or spec.model)
+        reported = out.get("model") or out.get("modelVersion")
+        if not isinstance(reported, str) or not re.fullmatch(
+            r"[a-zA-Z0-9._:/@+-]{1,160}", reported
+        ):
+            reported = None
+        return Reply(content.strip(), name, reported or spec.model, tokens or None, reported)

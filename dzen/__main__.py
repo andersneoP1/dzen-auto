@@ -13,12 +13,13 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
+from . import benchmark
 from .config import Settings, load
 from .db import backup, connect
 from .demo import SampleWriter, seed
 from .editorial import article, prepare
 from .pipeline import demo, produce
-from .providers import Router, Unavailable
+from .providers import TEXT_PROVIDERS, Router, Unavailable
 from .publishing import export
 from .quality import process, report
 from .queue import MOSCOW, Blocked, enqueue, schedule, work
@@ -39,7 +40,9 @@ def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any
 
 def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     cmd = args.command
-    if cmd == "articles":
+    if cmd == "benchmark":
+        print(benchmark.compare(db, cfg, tuple(args.providers)))
+    elif cmd == "articles":
         for row in db.execute("""SELECT a.id,t.slot,t.title,a.state,a.revisions,a.quality,
             count(m.id) AS images,case when a.state='accepted' and count(m.id)<2 then 'visual'
             when a.state='accepted' then 'export' else null end AS next
@@ -173,6 +176,11 @@ def main() -> int:
     ):
         sub.add_parser(cmd)
     sub.add_parser("demo")
+    compare = sub.add_parser("benchmark", help="Сравнить генерацию на общих заданиях")
+    compare.add_argument("--providers", choices=TEXT_PROVIDERS, nargs="+", default=TEXT_PROVIDERS)
+    compare.add_argument(
+        "--run", action="store_true", help="Использовать подтверждённые бесплатные квоты"
+    )
     for command in ("export", "report"):
         package = sub.add_parser(command)
         package.add_argument("id", type=int)
@@ -199,6 +207,9 @@ def main() -> int:
     source.add_argument("url")
     sub.add_parser("retry").add_argument("id", type=int)
     args = parser.parse_args()
+    if args.command == "benchmark" and not args.run:
+        print(json.dumps(benchmark.plan(tuple(args.providers)), ensure_ascii=False, indent=2))
+        return 0
     try:
         cfg = load(args.command == "demo" or getattr(args, "demo", False))
         if args.command == "backup":
