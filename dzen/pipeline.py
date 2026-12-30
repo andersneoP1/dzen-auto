@@ -37,7 +37,7 @@ def produce(db: Connection, cfg: Settings, slot: str) -> None:
         (slot,),
     ).fetchone()
     writer = Router(db, cfg)
-    if not known or known["state"] not in ("reviewed", "accepted", "rejected"):
+    if not known or known["state"] not in ("draft", "reviewed", "accepted", "rejected"):
         if sum(writer.guard.enabled(n) for n in TEXT_PROVIDERS) < 2:
             raise Blocked("Нужно два бесплатных облачных провайдера")
     if not known and cfg.feeds:

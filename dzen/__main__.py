@@ -178,7 +178,9 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
         while True:
             if cmd == "serve":
                 schedule(db, cfg.daily, datetime.now(MOSCOW))
-            result = work(db, lambda k, p: handle(db, cfg, k, p), interval=cfg.interval)
+            result = work(
+                db, lambda k, p: handle(db, cfg, k, p), interval=cfg.interval, daily=cfg.daily
+            )
             if cmd == "work":
                 print(result or "Пусто")
                 return int(result not in (None, "done"))

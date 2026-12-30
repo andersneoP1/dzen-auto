@@ -100,7 +100,10 @@ def test_url() -> None:
     assert link.fragment == "b"
 
 
-def test_queue_to_package(db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("pause_detail", [False, True])
+def test_queue_to_package(
+    db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pause_detail: bool
+) -> None:
     # Рабочие классы с подставным HTTP-транспортом и вымышленными ключами.
     cfg = Settings(
         tmp_path,
@@ -126,6 +129,8 @@ def test_queue_to_package(db: Connection, tmp_path: Path, monkeypatch: pytest.Mo
             text = encode({"approved": True, "unsupported": [], "issues": []})
             out = {"candidates": [{"content": {"parts": [{"text": text}]}}]}
         elif req.url.host == "api.cloudflare.com":
+            if pause_detail and calls.count(req.url.host) == 2:
+                return httpx.Response(429, headers={"retry-after": "3600"})
             role = "cover" if calls.count(req.url.host) == 1 else "detail"
             media = (SAMPLE_DIR / f"crm-{role}.webp").read_bytes()
             out = {"success": True, "result": {"image": base64.b64encode(media).decode()}}
@@ -140,8 +145,22 @@ def test_queue_to_package(db: Connection, tmp_path: Path, monkeypatch: pytest.Mo
     seed(db)
     now = datetime.now(MOSCOW).replace(hour=9, minute=5)
     schedule(db, 2, now)
-    assert work(db, lambda k, v: produce(db, cfg, v["slot"]), int(now.timestamp())) == "done"
-    assert len(calls) == 6
+    clock = [int(now.timestamp())]
+    monkeypatch.setattr("dzen.providers.time.time", lambda: clock[0])
+
+    def handle(kind: str, data: dict) -> None:
+        produce(db, cfg, data["slot"])
+
+    if pause_detail:
+        assert work(db, handle) == "waiting"
+        assert db.execute("SELECT role FROM assets").fetchall()[0][0] == "cover"
+        assert db.execute("SELECT count(*) FROM assets").fetchone()[0] == 1
+        assert not (tmp_path / "articles").exists()
+        clock[0] += 3599
+        assert work(db, handle) is None
+        clock[0] += 1
+    assert work(db, handle) == "done"
+    assert len(calls) == 6 + int(pause_detail)
     article = assemble(db, cfg, 1)
     assert "utm_medium=article" in article.blocks[-1].url
     assert "https://example.org/contact?type=crm" in article.blocks[-1].url
@@ -149,7 +168,7 @@ def test_queue_to_package(db: Connection, tmp_path: Path, monkeypatch: pytest.Mo
     assert (tmp_path / "articles" / "1.json").is_file()
     assert db.execute("SELECT count(*) FROM usage WHERE outcome='ok'").fetchone()[0] == 6
     produce(db, cfg, f"{now.date()}-1")
-    assert len(calls) == 6
+    assert len(calls) == 6 + int(pause_detail)
 
 
 def test_resume_custom_demo_slot(db: Connection, tmp_path: Path) -> None:

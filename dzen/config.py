@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from dotenv import dotenv_values
 
 from .privacy import PRIVATE
-from .queue import Blocked
+from .queue import MIN_INTERVAL, Blocked
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class Settings:
     home: Path
     daily: int = 2
-    interval: int = 10800
+    interval: int = MIN_INTERVAL
     contact_url: str = ""
     feeds: tuple[str, ...] = ()
     confirmed: frozenset[str] = frozenset()

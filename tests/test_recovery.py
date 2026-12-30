@@ -131,3 +131,14 @@ def test_upgrade_preserves_and_backs_up_v6(tmp_path: Path) -> None:
     assert original.execute("PRAGMA user_version").fetchone()[0] == 6
     assert original.execute("SELECT state FROM jobs").fetchone()[0] == "done"
     original.close()
+
+
+def test_quota_includes_resumed_jobs_and_crosses_midnight() -> None:
+    from dzen.queue import next_release
+
+    today = int(datetime(2026, 1, 1, 21, tzinfo=UTC).timestamp())
+    now = today + 18 * 3600
+    completed = [today + 100, today + 4 * 3600]
+    assert next_release(now, completed, 2, MIN_INTERVAL) == today + 86400
+    assert next_release(now, completed, 3, MIN_INTERVAL) == now
+    assert next_release(today + 86400, [today + 23 * 3600], 2, MIN_INTERVAL) == today + 26 * 3600

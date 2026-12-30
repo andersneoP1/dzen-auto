@@ -5,7 +5,7 @@ import logging
 import sqlite3
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -70,7 +70,22 @@ def schedule(db: sqlite3.Connection, daily: int, at: datetime) -> int:
     return count
 
 
-def claim(db: sqlite3.Connection, now: int, interval: int = MIN_INTERVAL) -> sqlite3.Row | None:
+def next_release(now: int, completed: list[int], daily: int, interval: int) -> int:
+    """Общий расчёт для локальной очереди и будущей проверки подтверждённых публикаций."""
+    if daily not in (2, 3) or interval <= 0:
+        raise ValueError("Недопустимый лимит или интервал")
+    midnight = datetime.fromtimestamp(now, MOSCOW).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    earliest = max(now, max(completed) + interval) if completed else now
+    if sum(t >= midnight.timestamp() for t in completed) >= daily:
+        earliest = max(earliest, int((midnight + timedelta(days=1)).timestamp()))
+    return earliest
+
+
+def claim(
+    db: sqlite3.Connection, now: int, interval: int = MIN_INTERVAL, daily: int = 2
+) -> sqlite3.Row | None:
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
@@ -85,12 +100,17 @@ def claim(db: sqlite3.Connection, now: int, interval: int = MIN_INTERVAL) -> sql
                AND NOT EXISTS (SELECT 1 FROM topics WHERE slot=json_extract(jobs.payload,'$.slot'))""",
             (now - GRACE,),
         )
-        last = db.execute("SELECT max(completed) FROM jobs WHERE kind='produce'").fetchone()[0]
-        if last is not None and last + interval > now:
+        completed = [
+            r[0]
+            for r in db.execute("""SELECT completed FROM jobs
+            WHERE kind='produce' AND completed IS NOT NULL ORDER BY completed DESC LIMIT 3""")
+        ]
+        earliest = next_release(now, completed, daily, interval)
+        if earliest > now:
             db.execute(
                 """UPDATE jobs SET state='waiting',error='Interval',due=?
                WHERE kind='produce' AND state IN ('ready','waiting') AND due<=?""",
-                (last + interval, now),
+                (earliest, now),
             )
         return db.execute(
             """UPDATE jobs SET state='running',attempts=attempts+1,lease=?
@@ -108,11 +128,12 @@ def work(
     now: int | None = None,
     *,
     interval: int = MIN_INTERVAL,
+    daily: int = 2,
 ) -> str | None:
     def clock() -> int:
         return int(time.time()) if now is None else now
 
-    job = claim(db, clock(), interval)
+    job = claim(db, clock(), interval, daily)
     if job is None:
         return None
     state, error, due = "done", None, job["due"]
