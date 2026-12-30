@@ -11,6 +11,8 @@ from typing import Any
 
 from .config import Settings, load
 from .db import backup, connect
+from .demo import SampleWriter, seed
+from .editorial import article, prepare
 from .providers import Router
 from .queue import Blocked, enqueue, schedule, work
 from .research import collect, plan, scan
@@ -26,7 +28,12 @@ def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any
 
 def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     cmd = args.command
-    if cmd == "source":
+    if cmd == "draft":
+        if cfg.demo:
+            seed(db)
+        aid = prepare(db, SampleWriter() if cfg.demo else Router(db, cfg), args.slot, demo=cfg.demo)
+        print(aid, article(db, aid)["state"])
+    elif cmd == "source":
         print(collect(db, args.title, args.url))
     elif cmd == "scan":
         results = scan(db, cfg.feeds)
@@ -98,13 +105,16 @@ def main() -> int:
         "serve",
     ):
         sub.add_parser(cmd)
+    draft = sub.add_parser("draft")
+    draft.add_argument("slot")
+    draft.add_argument("--demo", action="store_true")
     source = sub.add_parser("source")
     source.add_argument("title")
     source.add_argument("url")
     sub.add_parser("retry").add_argument("id", type=int)
     args = parser.parse_args()
     try:
-        cfg = load()
+        cfg = load(getattr(args, "demo", False))
         with closing(connect(cfg.home)) as db:
             logging.basicConfig(
                 level=logging.INFO,
