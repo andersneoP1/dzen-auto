@@ -1,0 +1,90 @@
+import argparse
+import json
+import logging
+import sqlite3
+import sys
+import time
+from contextlib import closing
+from datetime import datetime
+from logging.handlers import RotatingFileHandler
+from typing import Any
+
+from .config import Settings, load
+from .db import backup, connect
+from .queue import Blocked, enqueue, schedule, work
+
+
+def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any]) -> None:
+    if kind == "check":
+        if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise Blocked("Ошибка БД")
+        return
+    raise Blocked("Обработчик не зарегистрирован")
+
+
+def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
+    cmd = args.command
+    if cmd == "init":
+        print("Схема", db.execute("PRAGMA user_version").fetchone()[0])
+    elif cmd == "backup":
+        print(backup(db, cfg.home))
+    elif cmd == "status":
+        for row in db.execute(
+            "SELECT id,kind,state,attempts,due,error FROM jobs ORDER BY id DESC LIMIT 50"
+        ):
+            print(json.dumps(dict(row)))
+    elif cmd == "check":
+        enqueue(db, "check", f"check-{time.time_ns()}", {})
+    elif cmd == "retry":
+        with db:
+            if not db.execute(
+                "UPDATE jobs SET state='ready',due=0,attempts=0,error=NULL WHERE id=? AND state='failed'",
+                (args.id,),
+            ).rowcount:
+                raise Blocked("Нет такой остановленной задачи")
+    elif cmd == "schedule":
+        print(schedule(db, cfg.daily, datetime.now()))
+    elif cmd in ("work", "serve"):
+        while True:
+            if cmd == "serve":
+                schedule(db, cfg.daily, datetime.now())
+            result = work(db, lambda k, p: handle(db, cfg, k, p))
+            if cmd == "work":
+                print(result or "Пусто")
+                return int(result not in (None, "done"))
+            if not result:
+                time.sleep(20)
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="python -m dzen", description="Локальная редакция")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for cmd in ("init", "backup", "status", "check", "schedule", "work", "serve"):
+        sub.add_parser(cmd)
+    sub.add_parser("retry").add_argument("id", type=int)
+    args = parser.parse_args()
+    try:
+        cfg = load()
+        with closing(connect(cfg.home)) as db:
+            logging.basicConfig(
+                level=logging.INFO,
+                format="%(asctime)s %(message)s",
+                handlers=[
+                    RotatingFileHandler(
+                        cfg.home / "editor.log", maxBytes=500000, backupCount=3, encoding="utf-8"
+                    )
+                ],
+            )
+            return run(args, cfg, db)
+    except KeyboardInterrupt:
+        return 130
+    except Blocked as exc:
+        print(str(exc), file=sys.stderr)
+    except Exception as exc:
+        print("Ошибка", type(exc).__name__, file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
