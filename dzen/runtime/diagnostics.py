@@ -65,7 +65,13 @@ def health(cfg: Settings, deep: bool = False, *, at: int | None = None) -> dict[
             data["schema"] = versions(db)
             opts = control(db)
             data["operator"] = opts["mode"]
-            data["daily"] = opts["daily"] or cfg.daily
+            active_cfg = effective(db, cfg)
+            data["daily"] = active_cfg.daily
+            data["interval_minutes"] = active_cfg.interval // 60
+            data["publication_daily"] = active_cfg.publication_daily
+            data["publication_interval_minutes"] = active_cfg.publication_interval // 60
+            data["authors"] = active_cfg.authors
+            data["reviewers"] = active_cfg.reviewers
             data["queue"] = dict(db.execute("SELECT state,count(*) FROM jobs GROUP BY state"))
             data["expired_jobs"] = db.execute(
                 "SELECT count(*) FROM jobs WHERE state='running' AND lease<=?", (now,)

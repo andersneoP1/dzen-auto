@@ -10,7 +10,7 @@ from ..publishing import Publisher, Receipt
 from ..queue import MOSCOW, Blocked
 from .adapters import ManualPublisher, TestPublisher, bundle
 from .editions import expect, get, package, seconds, transition, verify_review
-from .settings import control
+from .settings import control, effective
 
 PENDING = {"handoff", "scheduled", "studio_draft", "processing"}
 YEAR = 365 * 86400
@@ -44,6 +44,7 @@ def calendar(db: Connection, start: int, end: int) -> list[Row]:
 
 def conflict(db: Connection, cfg: Settings, aid: int, moment: int) -> str:
     """Соседи по обе стороны новой даты. Подтверждённое время заменяет план."""
+    cfg = effective(db, cfg)
     day = local(moment).date()
     count = 0
     for other in db.execute(
@@ -55,10 +56,10 @@ def conflict(db: Connection, cfg: Settings, aid: int, moment: int) -> str:
         stamp = other[0]
         if stamp is None:
             continue
-        if abs(moment - stamp) < cfg.interval:
+        if abs(moment - stamp) < cfg.publication_interval:
             return "Нарушен минимальный интервал между выпусками"
         count += local(stamp).date() == day
-    return "Исчерпан дневной лимит выпусков по Москве" if count >= cfg.daily else ""
+    return "Исчерпан дневной лимит выпусков по Москве" if count >= cfg.publication_daily else ""
 
 
 def validate_time(db: Connection, cfg: Settings, aid: int, moment: int, now: int) -> None:

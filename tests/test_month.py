@@ -138,7 +138,12 @@ class Month:
         key = payload["slot"]
         self.day, self.slot = map(int, key.rsplit("-", 2)[1:])
         assert key not in self.confirmed
-        cfg = Settings(self.root / f"examples-{self.day:02}", daily=self.daily, demo=True)
+        cfg = Settings(
+            self.root / f"examples-{self.day:02}",
+            daily=self.daily,
+            publication_daily=self.daily,
+            demo=True,
+        )
         router = Router(self.db, self.cfg, self.transport)
         with closing(self.open(cfg.home)) as db:
             seed(db)

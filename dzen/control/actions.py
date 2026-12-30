@@ -14,6 +14,7 @@ from . import views as ui
 from .views import STATUS, Rows, Screen, date, excerpt
 
 PROMPTS = {
+    "interval": "Введите минимальный интервал в минутах от 1 до 1440.",
     "rewrite": "Что доработать? До 500 знаков. Текст и задание получит облачный редактор. Используйте только публичные сведения. Затем новую версию проверит другая модель.",
     "approve": "Проверьте текст, источники, иллюстрации и ссылку. Опишите личный вклад и проверку. Ответ согласует эту версию.",
     "reject": "Укажите причину отклонения материала.",
@@ -50,7 +51,11 @@ def field_list(db: Connection, aid: int, rev: int, page: int) -> Screen:
 def prompt(db: Connection, action: str) -> Screen:
     kind, first, second, *args = action.split(":")
     label = PROMPTS[kind]
-    if kind == "link":
+    if kind in ("link", "interval"):
+        if int(first) != control(db)["revision"]:
+            raise Blocked("Настройки изменились. Обновите меню")
+        if kind == "interval":
+            label = {"preparation": "Подготовка", "publication": "Выпуск"}[second] + " · " + label
         back = "settings"
     else:
         aid = int(first)
@@ -83,6 +88,9 @@ def prompt(db: Connection, action: str) -> Screen:
 def submit(db: Connection, base: Settings, action: str, text: str, now: int) -> Screen:
     cfg = effective(db, base)
     kind, first, second, *params = action.split(":")
+    if kind == "interval" and second in ("preparation", "publication"):
+        setting(db, base, int(first), second + "_interval", text.strip())
+        return ui.settings(db, base)
     if kind == "link":
         categories = {slug: key for key, slug in SERVICES.items()}
         setting(db, base, int(first), categories[second], text)
@@ -204,7 +212,7 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
     if cmd == "stop":
         setting(db, base, control(db)["revision"], "mode", "emergency")
         return ui.power(db)
-    if cmd in ("daily", "reports", "mode", "provider", "adaptive"):
+    if cmd in ("daily", "publication_daily", "reports", "mode", "provider", "adaptive"):
         setting(db, base, int(args[0]), cmd, args[1])
         return route(db, base, {"mode": "power", "provider": "quota"}.get(cmd, "settings"), now)
     if cmd == "ask":

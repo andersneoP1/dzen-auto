@@ -590,3 +590,31 @@ def test_backlog_keeps_older_alerts_reachable(db: Connection, tmp_path: Path) ->
             db.execute("SELECT COUNT(*) FROM notifications WHERE event LIKE 'job:%'").fetchone()[0]
             == expected
         )
+
+
+def test_owner_edits_two_independent_calendars(db: Connection, tmp_path: Path) -> None:
+    cfg = Settings(tmp_path)
+    chat = Chat(db, cfg)
+
+    async def exercise() -> None:
+        await chat.send("/start")
+        await chat.click("settings")
+        await chat.click("daily:1:3")
+        await chat.click("publication_daily:2:1")
+        await chat.click("ask:interval:3:publication")
+        await chat.send("0")
+        assert "1440" in chat.panel.text and control(db)["revision"] == 3
+        await chat.click("ask:interval:3:publication")
+        await chat.send("240")
+        await chat.click("ask:interval:4:preparation")
+        await chat.send("45")
+        await chat.click("publication_daily:2:3")
+        assert control(db)["revision"] == 5
+        now = effective(db, cfg)
+        assert (now.daily, now.interval) == (3, 2700)
+        assert (now.publication_daily, now.publication_interval) == (1, 14400)
+        await chat.click("settings")
+        assert "Выпуск до 1" in chat.panel.text and "Подготовка до 3" in chat.panel.text
+        assert not db.execute("SELECT * FROM control_errors").fetchone()
+
+    asyncio.run(exercise())

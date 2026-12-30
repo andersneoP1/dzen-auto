@@ -115,7 +115,8 @@ def home(db: Connection, cfg: Settings) -> Screen:
     opts = control(db)
     label = "Учебный режим" if cfg.demo else "Пульт автора"
     return Screen(
-        f"Dzen Auto · {label}\n{STATUS[opts['mode']]} · {effective(db, cfg).daily} статьи в сутки · МСК",
+        f"Dzen Auto · {label}\n{STATUS[opts['mode']]} · МСК\n"
+        f"Подготовка до {effective(db, cfg).daily} в сутки · выпуск до {effective(db, cfg).publication_daily}",
         MENU,
         back="",
     )
@@ -312,7 +313,12 @@ def settings(db: Connection, cfg: Settings) -> Screen:
             target = "нужен публичный HTTPS-адрес"
         links.append(f"{category} · {excerpt(target, 100)}")
     rows: Rows = [
-        [("2 статьи", f"daily:{rev}:2"), ("3 статьи", f"daily:{rev}:3")],
+        [("Готовить 2", f"daily:{rev}:2"), ("Готовить 3", f"daily:{rev}:3")],
+        [(f"Выпуск {n}", f"publication_daily:{rev}:{n}") for n in (1, 2, 3)],
+        [
+            ("Интервал подготовки", f"ask:interval:{rev}:preparation"),
+            ("Интервал выпуска", f"ask:interval:{rev}:publication"),
+        ],
         [
             (
                 "Выключить отчёты" if opts["reports"] else "Включить отчёты",
@@ -336,7 +342,8 @@ def settings(db: Connection, cfg: Settings) -> Screen:
     )
     rows.append([("Провайдеры", "quota")])
     return Screen(
-        f"Настройки · {active.daily} статьи в сутки\nИнтервал {cfg.interval // 60} мин\n\n"
+        f"Настройки · МСК\nПодготовка до {active.daily} в сутки · интервал {active.interval // 60} мин\n"
+        f"Выпуск до {active.publication_daily} в сутки · интервал {active.publication_interval // 60} мин\n\n"
         + "\n".join(links)
         + "\n\nНовые ссылки действуют для будущих версий.",
         rows,
@@ -345,7 +352,12 @@ def settings(db: Connection, cfg: Settings) -> Screen:
 
 def providers(db: Connection, cfg: Settings, now: int) -> Screen:
     opts = control(db)
-    lines = ["Нейросети и квоты", "Остаток внутренних лимитов · минута / 24 ч"]
+    lines = [
+        "Нейросети и квоты",
+        "Автор · " + " → ".join(cfg.authors),
+        "Рецензент · " + " → ".join(cfg.reviewers),
+        "Остаток внутренних лимитов · минута / 24 ч",
+    ]
     actions: Rows = []
     for q in quota(db, cfg, now):
         name = q["provider"]

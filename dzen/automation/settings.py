@@ -23,6 +23,9 @@ def effective(db: Connection, cfg: Settings) -> Settings:
     return replace(
         cfg,
         daily=row["daily"] or cfg.daily,
+        interval=row["preparation_interval"] or cfg.interval,
+        publication_daily=row["publication_daily"] or cfg.publication_daily,
+        publication_interval=row["publication_interval"] or cfg.publication_interval,
         confirmed=cfg.confirmed.difference(json.loads(row["disabled"])),
         service_urls=cfg.service_urls | json.loads(row["links"]),
     )
@@ -54,6 +57,12 @@ def setting(db: Connection, cfg: Settings, revision: int, key: str, value: str) 
             raise Blocked("Проверьте расходы. Автоматический запуск заблокирован")
     elif key == "daily" and value in ("2", "3"):
         pass
+    elif key == "publication_daily" and value in ("1", "2", "3"):
+        pass
+    elif key in ("preparation_interval", "publication_interval"):
+        if not re.fullmatch(r"[1-9][0-9]{0,3}", value) or int(value) > 1440:
+            raise Blocked("Введите целое число минут от 1 до 1440")
+        value = str(int(value) * 60)
     elif key in ("reports", "adaptive") and value in ("0", "1"):
         pass
     elif key == "provider" and configured(cfg, value):
@@ -79,6 +88,10 @@ def setting(db: Connection, cfg: Settings, revision: int, key: str, value: str) 
             (value, revision),
         ).rowcount:
             raise Blocked("Настройки изменились")
+        if key in ("daily", "preparation_interval"):
+            # Пересчитать только ожидание календаря, не сдвигать сетевые паузы.
+            db.execute("""UPDATE jobs SET due=coalesce(scheduled,0) WHERE kind='produce'
+                         AND state='waiting' AND error='Interval'""")
         if key == "daily" and value == "2":
             # Перенесённую работу и уже взятые темы сохраняем.
             db.execute("""UPDATE jobs SET state='skipped',error='DailyReduced'

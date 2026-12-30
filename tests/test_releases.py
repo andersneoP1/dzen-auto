@@ -460,3 +460,23 @@ def test_alias_route_does_not_authorize_an_old_version(db: Connection, tmp_path:
         ed.request_review(db, 1, row["revision"])
     assert ed.get(db, 1)["revision"] == row["revision"]
     assert not db.execute("SELECT 1 FROM usage").fetchone()
+
+
+def test_calendar_is_independent_from_job_settings(db: Connection, ready: Settings) -> None:
+    from dzen.automation.settings import effective, setting
+
+    cfg = replace(ready, daily=3, interval=60, publication_daily=1, publication_interval=7200)
+    queue(db, cfg)
+    with pytest.raises(Blocked, match="интервал"):
+        queue(db, cfg, 2, NOW + 3600)
+    setting(db, cfg, 1, "daily", "2")
+    with pytest.raises(Blocked, match="лимит"):
+        rel.schedule_release(db, cfg, 2, 2, NOW + 10800, at=NOW)
+    setting(db, cfg, 2, "publication_daily", "2")
+    rel.schedule_release(db, cfg, 2, 2, NOW + 10800, at=NOW)
+    setting(db, cfg, 3, "publication_interval", "240")
+    with pytest.raises(Blocked, match="интервал"):
+        rel.dispatch(db, cfg, 1, 3, test=True, at=NOW)
+    assert ed.get(db, 1)["state"] == "queued"
+    assert effective(db, cfg).interval == 60
+    assert not db.execute("SELECT * FROM test_receipts").fetchone()
