@@ -65,6 +65,30 @@ def test_limits_survive_failed_response(db: Connection, tmp_path: Path) -> None:
         guard.reserve("groq", "write")
 
 
+def test_review_format_does_not_change_experiment_or_price(db: Connection, tmp_path: Path) -> None:
+    seen = []
+
+    def mock(req: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    router = Router(db, configured(tmp_path), httpx.MockTransport(mock), order=("openrouter",))
+    router.ask("review", "Контрольные фрагменты")
+    router.ask("review", "Статья", exclude="groq")
+    assert "response_format" not in seen[0]
+    assert seen[0]["provider"] == seen[1]["provider"]
+    assert not seen[1]["provider"]["allow_fallbacks"]
+    schema = seen[1]["response_format"]["json_schema"]
+    assert schema["strict"] and schema["schema"]["required"] == [
+        "unsupported",
+        "issues",
+        "approved",
+    ]
+    schema["schema"]["required"].remove("issues")
+    with pytest.raises(Blocked):
+        router.guard.post("openrouter", "review", CATALOG["openrouter"].url, {}, seen[1])
+
+
 def test_only_local_notes(db: Connection, tmp_path: Path) -> None:
     def mock(req: httpx.Request) -> httpx.Response:
         assert req.url.host == "127.0.0.1"

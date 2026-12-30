@@ -80,6 +80,23 @@ INSPECTION_SCHEMA = {
     "required": ["matched", "artifacts"],
     "additionalProperties": False,
 }
+REVIEW_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "editorial_review",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "unsupported": {"type": "array", "items": {"type": "string"}},
+                "issues": {"type": "array", "items": {"type": "string"}},
+                "approved": {"type": "boolean"},
+            },
+            "required": ["unsupported", "issues", "approved"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 
 def free_route() -> dict[str, Any]:
@@ -138,10 +155,13 @@ def allowed(name: str, task: str, body: dict[str, Any]) -> bool:
     if body.get("model") != CATALOG[name].model:
         return False
     if name == "openrouter":
+        fields = {"model", "messages", "max_tokens", "provider"}
+        if "response_format" in body:
+            if task != "review" or body["response_format"] != REVIEW_FORMAT:
+                return False
+            fields.add("response_format")
         return (
-            set(body) == {"model", "messages", "max_tokens", "provider"}
-            and body["provider"] == free_route()
-            and body["max_tokens"] == 4096
+            set(body) == fields and body["provider"] == free_route() and body["max_tokens"] == 4096
         )
     fields = {"model", "messages", "max_completion_tokens"}
     if "response_format" in body:
@@ -342,7 +362,9 @@ class Router:
         waits = []
         for name in enabled:
             try:
-                return self._call(name, task, prompt)
+                return self._call(
+                    name, task, prompt, editorial_review=task == "review" and bool(exclude)
+                )
             except Unavailable as exc:
                 if exc.wait:
                     waits.append(exc.retry_at(int(time.time())))
@@ -355,7 +377,15 @@ class Router:
             raise Blocked("Проверьте иллюстрацию и подпись")
         return self._call("ollama", "inspect", prompt, image=image)
 
-    def _call(self, name: str, task: str, prompt: str, *, image: bytes | None = None) -> Reply:
+    def _call(
+        self,
+        name: str,
+        task: str,
+        prompt: str,
+        *,
+        image: bytes | None = None,
+        editorial_review: bool = False,
+    ) -> Reply:
         spec = CATALOG[name]
         key = self.guard.cfg.keys.get(name, "")
         headers = {}
@@ -382,6 +412,8 @@ class Router:
             body["max_completion_tokens" if name == "groq" else "max_tokens"] = 4096
             if name == "openrouter":
                 body["provider"] = free_route()
+                if editorial_review:
+                    body["response_format"] = REVIEW_FORMAT
             elif name == "groq" and task != "probe" and "json" in prompt.lower():
                 body.update(response_format={"type": "json_object"}, reasoning_effort="low")
         req, out = self.guard.post(name, task, spec.url, headers, body, self.transport)
