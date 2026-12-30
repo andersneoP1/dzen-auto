@@ -5,8 +5,10 @@ import sqlite3
 import sys
 import time
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any
 
 from .config import Settings, load
@@ -17,6 +19,7 @@ from .providers import Router
 from .quality import process
 from .queue import Blocked, enqueue, schedule, work
 from .research import collect, plan, scan
+from .visuals import attach, concepts, files, illustrate
 
 
 def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any]) -> None:
@@ -29,7 +32,23 @@ def handle(db: sqlite3.Connection, cfg: Settings, kind: str, data: dict[str, Any
 
 def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     cmd = args.command
-    if cmd == "quality":
+    if cmd == "visual":
+        print(illustrate(db, cfg, args.id))
+        print("Готово", len(files(db, cfg, args.id)), "из 2")
+    elif cmd == "import-image":
+        brief = next(b for b in concepts(article(db, args.id)) if b.role == args.role)
+        print(
+            attach(
+                db,
+                cfg,
+                args.id,
+                replace(brief, alt=args.alt),
+                args.path.read_bytes(),
+                "codex",
+                rights=args.rights_confirmed,
+            )
+        )
+    elif cmd == "quality":
         if cfg.demo:
             seed(db)
         aid = process(
@@ -117,6 +136,15 @@ def main() -> int:
         "serve",
     ):
         sub.add_parser(cmd)
+    visual = sub.add_parser("visual")
+    visual.add_argument("id", type=int)
+    visual.add_argument("--demo", action="store_true")
+    intake = sub.add_parser("import-image")
+    intake.add_argument("id", type=int)
+    intake.add_argument("role", choices=("cover", "detail"))
+    intake.add_argument("path", type=Path)
+    intake.add_argument("--alt", required=True)
+    intake.add_argument("--rights-confirmed", action="store_true", required=True)
     quality = sub.add_parser("quality")
     quality.add_argument("slot")
     quality.add_argument("--demo", action="store_true")

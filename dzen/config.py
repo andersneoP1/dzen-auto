@@ -19,6 +19,7 @@ class Settings:
     keys: dict[str, str] = field(default_factory=dict, repr=False)
     demo: bool = False
     languagetool: bool = False
+    cf_rights: bool = False
 
 
 def load(demo: bool = False) -> Settings:
@@ -64,4 +65,5 @@ def load(demo: bool = False) -> Settings:
         {name: value(name.upper() + "_API_KEY") for name in ("openrouter", "groq", "gemini")}
         | {"cloudflare": value("CF_API_TOKEN"), "account": value("CF_ACCOUNT_ID")},
         languagetool=value("DA_LANGUAGETOOL") == "1",
+        cf_rights=value("DA_CF_RIGHTS_CONFIRMED") == "1",
     )

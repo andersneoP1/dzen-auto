@@ -1,0 +1,67 @@
+import base64
+from dataclasses import replace
+from pathlib import Path
+from sqlite3 import Connection
+
+import httpx
+import pytest
+
+from dzen.config import Settings
+from dzen.demo import SampleWriter, seed
+from dzen.quality import process, verified
+from dzen.queue import Blocked
+from dzen.visuals import SAMPLE_DIR, attach, cloud, concepts, files, illustrate, optimize
+
+
+def test_assets(db: Connection, tmp_path: Path) -> None:
+    seed(db)
+    cfg = Settings(tmp_path, demo=True)
+    for i in range(3):
+        aid = process(db, SampleWriter(), str(i), demo=True)
+        assert illustrate(db, cfg, aid).is_file()
+        result = files(db, cfg, aid)
+        assert set(result) == {"cover", "detail"}
+        assert all(path.read_bytes()[8:12] == b"WEBP" for row, path in result.values())
+        assert all(row["alt"] and row["width"] >= 720 for row, path in result.values())
+    illustrate(db, cfg, aid)
+    assert db.execute("SELECT count(*) FROM assets").fetchone()[0] == 6
+    result["cover"][1].write_bytes(b"bad")
+    with pytest.raises(Blocked):
+        files(db, cfg, aid)
+
+
+def test_rejections(db: Connection, tmp_path: Path) -> None:
+    seed(db)
+    cfg = Settings(tmp_path, demo=True)
+    aid = process(db, SampleWriter(), "demo", demo=True)
+    brief, other = concepts(verified(db, aid))
+    data = (SAMPLE_DIR / "booking-cover.webp").read_bytes()
+    for origin, rights in (("sample", False), ("stock", True), ("codex", True)):
+        with pytest.raises(Blocked):
+            attach(db, cfg, aid, brief, data, origin, rights=rights)
+    attach(db, cfg, aid, brief, data, "sample", rights=True)
+    with pytest.raises(Blocked):
+        attach(db, cfg, aid, other, data, "sample", rights=True)
+    with pytest.raises(Blocked):
+        optimize(b"bad")
+
+
+def test_workers(db: Connection, tmp_path: Path) -> None:
+    seed(db)
+    b = concepts(verified(db, process(db, SampleWriter(), "demo", demo=True)))[0]
+    cfg = Settings(
+        tmp_path,
+        keys={"account": "a" * 32, "cloudflare": "test"},
+        confirmed=frozenset({"cloudflare"}),
+    )
+    with pytest.raises(Blocked):
+        cloud(db, cfg, b)
+
+    def mock(req: httpx.Request) -> httpx.Response:
+        assert req.url.host == "api.cloudflare.com"
+        assert req.url.path.endswith("/ai/run/@cf/black-forest-labs/flux-1-schnell")
+        return httpx.Response(
+            200, json={"success": True, "result": {"image": base64.b64encode(b"example").decode()}}
+        )
+
+    assert cloud(db, replace(cfg, cf_rights=True), b, httpx.MockTransport(mock)) == b"example"

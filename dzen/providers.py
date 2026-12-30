@@ -1,5 +1,6 @@
 """Единственный сетевой маршрут для моделей. Квота списывается до запроса."""
 
+import re
 import time
 from dataclasses import dataclass
 from sqlite3 import Connection
@@ -105,7 +106,18 @@ class BudgetGuard:
         body: dict[str, Any],
         transport: httpx.BaseTransport | None = None,
     ) -> tuple[int, dict[str, Any]]:
-        if url != CATALOG[name].url and name != "cloudflare":
+        spec = CATALOG.get(name)
+        if not spec:
+            raise Blocked("Неизвестный провайдер")
+        if name == "cloudflare":
+            account = self.cfg.keys.get("account", "")
+            if (
+                not self.cfg.cf_rights
+                or not re.fullmatch("[0-9a-f]{32}", account)
+                or url != f"{spec.url}/{account}/ai/run/{spec.model}"
+            ):
+                raise Blocked("Не подтверждён Workers AI")
+        elif url != spec.url or body.get("model", spec.model) != spec.model:
             raise Blocked("Неизвестный адрес")
         request = self.reserve(name, task)
         try:
