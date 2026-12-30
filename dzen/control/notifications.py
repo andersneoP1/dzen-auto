@@ -100,6 +100,15 @@ def detail_screen(
     return segment("\n".join(lines), index, f"detail:{key}:{group}", f"stats:{key}")
 
 
+def pause_telegram(db: Connection, now: int, retry_after: int) -> None:
+    """Retry-After действует и на события, появившиеся после ответа 429."""
+    with db:
+        db.execute(
+            "UPDATE control SET telegram_after=max(telegram_after,?) WHERE id=1",
+            (now + max(1, retry_after),),
+        )
+
+
 def notify(db: Connection, key: str, body: str, now: int) -> None:
     with db:
         db.execute(
@@ -137,7 +146,7 @@ def collect(db: Connection, cfg: Settings, now: int) -> None:
             now,
         )
     for row in db.execute("""SELECT * FROM jobs WHERE state IN ('failed','waiting')
-                   AND error IS NOT NULL AND error!='Interval' ORDER BY id DESC LIMIT 10""").fetchall():
+                   AND error IS NOT NULL AND error!='Interval' AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.event='job:'||jobs.id||':'||jobs.error) ORDER BY id DESC LIMIT 10""").fetchall():
         notify(
             db,
             f"job:{row['id']}:{row['error']}",
@@ -146,8 +155,10 @@ def collect(db: Connection, cfg: Settings, now: int) -> None:
         )
     for row in db.execute(
         """SELECT * FROM publications WHERE
-                        state IN ('uncertain','changes','reviewed','handoff') OR
-                        (state IN ('queued','scheduled','processing') AND due<=?)
+                        (state IN ('uncertain','changes','reviewed','handoff') OR
+                        (state IN ('queued','scheduled','processing','studio_draft') AND due<=?))
+                        AND NOT EXISTS (SELECT 1 FROM notifications n
+                            WHERE n.event='release:'||publications.article_id||':'||publications.revision)
                         ORDER BY updated DESC LIMIT 15""",
         (now,),
     ).fetchall():
@@ -158,7 +169,10 @@ def collect(db: Connection, cfg: Settings, now: int) -> None:
             now,
         )
     for row in db.execute(
-        "SELECT * FROM control_errors WHERE created>? ORDER BY id DESC LIMIT 5", (now - 86400,)
+        """SELECT * FROM control_errors WHERE created>? AND NOT EXISTS
+          (SELECT 1 FROM notifications n WHERE n.event='error:'||control_errors.id)
+          ORDER BY id DESC LIMIT 5""",
+        (now - 86400,),
     ).fetchall():
         notify(db, f"error:{row['id']}", f"Ошибка · {row['component']} · {row['error']}", now)
 
@@ -166,9 +180,24 @@ def collect(db: Connection, cfg: Settings, now: int) -> None:
 async def deliver(db: Connection, bot: Bot, owner: int, now: int) -> bool:
     """Сетевой вызов вне транзакции. Не повторяем отправку после падения с неизвестным исходом."""
     with db:
+        db.execute("BEGIN IMMEDIATE")
+        opts = control(db)
+        if opts["telegram_after"] > now:
+            return False
+        # После паузы старые карточки, снятые задания и выключенные отчёты не рассылаем.
+        db.execute(
+            """UPDATE notifications SET retired=? WHERE state='ready' AND retired IS NULL AND (
+            (event LIKE 'report:%' AND ?=0) OR
+            (event LIKE 'release:%' AND NOT EXISTS (
+              SELECT 1 FROM publications WHERE event='release:'||article_id||':'||revision)) OR
+            (event LIKE 'job:%' AND NOT EXISTS (
+              SELECT 1 FROM jobs WHERE state IN ('failed','waiting') AND event='job:'||id||':'||error))
+            )""",
+            (now, opts["reports"]),
+        )
         item = db.execute(
             """UPDATE notifications SET state='sending',attempts=attempts+1
-            WHERE event=(SELECT event FROM notifications WHERE state='ready' AND due<=?
+            WHERE event=(SELECT event FROM notifications WHERE state='ready' AND retired IS NULL AND due<=?
               ORDER BY (event='cost') DESC,due,created,event LIMIT 1) RETURNING *""",
             (now,),
         ).fetchone()
@@ -186,8 +215,7 @@ async def deliver(db: Connection, bot: Bot, owner: int, now: int) -> bool:
         state = "failed" if item["attempts"] >= 5 else "ready"
         due = now + max(1, wait)
         if isinstance(exc, TelegramRetryAfter):
-            with db:
-                db.execute("UPDATE notifications SET due=max(?,due) WHERE state='ready'", (due,))
+            pause_telegram(db, now, wait)
     except TelegramAPIError as exc:
         if not item["event"].startswith("error:"):
             error(db, "Telegram", exc, now)

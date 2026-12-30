@@ -112,7 +112,7 @@ def restore(source: Path, dest: Path, *, media: Path | None = None, live: bool =
                     "UPDATE telegram_panel SET message=NULL,picture=NULL,action=NULL,expires=0"
                 )
                 db.execute(
-                    "UPDATE notifications SET state='failed' WHERE state IN ('sending','ready')"
+                    "UPDATE notifications SET state='failed' WHERE state IN ('sending','ready') AND retired IS NULL"
                 )
             check(db)
         folder.rename(dest)

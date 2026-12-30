@@ -8,7 +8,7 @@ from sqlite3 import Connection, Row
 from zipfile import ZIP_STORED, ZipFile
 
 from aiogram import Bot, Dispatcher
-from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramRetryAfter
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
@@ -24,14 +24,29 @@ from PIL import Image
 from ..automation import editions as ed
 from ..automation.adapters import bundle
 from ..automation.releases import PENDING, check_approval
-from ..automation.settings import effective, error
+from ..automation.settings import control, effective, error
 from ..config import Settings
 from ..queue import Blocked
 from ..visuals import files
 from .actions import route, submit
+from .notifications import notify, pause_telegram
 from .views import Screen
 
 NO_LINKS = LinkPreviewOptions(is_disabled=True)
+
+
+def defer_panel(db: Connection, now: int) -> bool:
+    """Во время паузы оставляем одно напоминание вместо повторных обращений."""
+    after = control(db)["telegram_after"]
+    if after <= now:
+        return False
+    notify(
+        db,
+        f"panel:{after}",
+        "Связь с пультом восстановлена. Перед повтором команды сверьте состояние через /menu.",
+        now,
+    )
+    return True
 
 
 def buttons(screen: Screen) -> InlineKeyboardMarkup:
@@ -89,6 +104,8 @@ def changed(exc: TelegramBadRequest) -> bool:
 async def render(
     db: Connection, cfg: Settings, bot: Bot, owner: int, screen: Screen, now: int
 ) -> None:
+    if defer_panel(db, now):
+        return
     view = session(db, owner)
     anchor = view["message"]
     markup = buttons(screen)
@@ -174,9 +191,11 @@ def dispatcher(
                     else:
                         screen = route(db, cfg, "home", now)
                 finally:
-                    if query:
+                    if query and not defer_panel(db, now):
                         try:
                             await bot.answer_callback_query(query.id)
+                        except TelegramRetryAfter as exc:
+                            pause_telegram(db, now, exc.retry_after)
                         except (TelegramAPIError, TimeoutError):
                             pass  # Просроченный индикатор не отменяет аварийную остановку.
                 await render(db, effective(db, cfg), bot, owner, screen, now)
@@ -187,8 +206,14 @@ def dispatcher(
                 screen = Screen(message, rows)
                 try:
                     await render(db, cfg, bot, owner, screen, now)
+                except TelegramRetryAfter as exc:
+                    pause_telegram(db, now, exc.retry_after)
+                    defer_panel(db, now)
                 except (TelegramAPIError, TimeoutError) as transport:
                     error(db, "Telegram", transport, now)
+            except TelegramRetryAfter as exc:
+                pause_telegram(db, now, exc.retry_after)
+                defer_panel(db, now)
             except Exception as exc:
                 error(db, "Telegram", exc, now)
 

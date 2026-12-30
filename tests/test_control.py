@@ -521,3 +521,69 @@ def test_worker_owner_studio_and_utm_in_one_flow(
         ]
 
     asyncio.run(exercise())
+
+
+def test_telegram_pause_survives_new_events_and_stop(db: Connection, tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from dzen.db import connect
+
+    cfg = Settings(tmp_path)
+    chat = Chat(db, cfg)
+
+    async def exercise() -> None:
+        await chat.send("/start")
+        chat.transport.fail["answerCallbackQuery"] = "429"
+        await chat.send("mode:1:running", click=True)
+        assert control(db)["mode"] == "running"
+        assert control(db)["telegram_after"] == NOW + 63
+        calls = len(chat.transport.calls)
+        await chat.send("/stop")
+        assert control(db)["mode"] == "emergency"
+        assert len(chat.transport.calls) == calls
+        notify(db, "extra", "Новое сообщение", NOW + 1)
+        with closing(connect(tmp_path)) as reopened:
+            assert not await deliver(reopened, chat.bot, OWNER, NOW + 62)
+            assert len(chat.transport.calls) == calls
+            assert await deliver(reopened, chat.bot, OWNER, NOW + 63)
+            assert await deliver(reopened, chat.bot, OWNER, NOW + 64)
+            assert not await deliver(reopened, chat.bot, OWNER, NOW + 65)
+        assert len([r for r in chat.transport.methods("sendMessage") if "/menu" in r.text]) == 1
+
+    asyncio.run(exercise())
+
+
+def test_no_stale_alert_after_author_decision(db: Connection, tmp_path: Path) -> None:
+    cfg = Settings(tmp_path, demo=True)
+    demo(db, cfg)
+    ed.prepare(db, cfg, 1, at=NOW)
+    enqueue(db, "check", "retry", {})
+    with db:
+        db.execute("UPDATE jobs SET state='failed',error='QueueError'")
+    collect(db, cfg, NOW)
+    assert db.execute("SELECT COUNT(*) FROM notifications").fetchone()[0] == 5
+    with db:
+        db.execute("UPDATE jobs SET state='done',error=NULL")
+    ed.decide(db, cfg, 1, 1, False, "Вернуть на редактуру", at=NOW + 1)
+    setting(db, cfg, 1, "reports", "0")
+    chat = Chat(db, cfg)
+    assert not asyncio.run(deliver(db, chat.bot, OWNER, NOW + 2))
+    assert (
+        db.execute("SELECT COUNT(*) FROM notifications WHERE retired IS NOT NULL").fetchone()[0]
+        == 5
+    )
+    assert not chat.transport.calls
+
+
+def test_backlog_keeps_older_alerts_reachable(db: Connection, tmp_path: Path) -> None:
+    cfg = Settings(tmp_path)
+    for i in range(13):
+        enqueue(db, "check", f"failed-{i}", {})
+    with db:
+        db.execute("UPDATE jobs SET state='failed',error='Unavailable'")
+    for expected in [10, 13, 13]:
+        collect(db, cfg, NOW)
+        assert (
+            db.execute("SELECT COUNT(*) FROM notifications WHERE event LIKE 'job:%'").fetchone()[0]
+            == expected
+        )

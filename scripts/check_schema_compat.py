@@ -63,7 +63,7 @@ def verify(home: Path, core: list[Path], *, series_first: bool) -> list[tuple]:
             if not series_first:
                 migrate(db, core, 9, core=True)
                 db.execute("INSERT INTO trials VALUES('example','key','route','{}')")
-            assert versions(db) == (13, 4)
+            assert versions(db) == (13, len(ext))
             assert db.execute("SELECT outcome,scope FROM usage").fetchone() == ("ok", "")
             assert db.execute("SELECT result FROM trials").fetchone() == ("{}",)
             assert db.execute("SELECT state FROM publications").fetchone() == ("draft",)
@@ -97,8 +97,9 @@ def main() -> None:
         after = verify(temp / "after", core, series_first=False)
         before = verify(temp / "before", core, series_first=True)
         assert before == after
+        current = len(list((ROOT / "dzen/automation/migrations").glob("*.sql")))
         print(
-            f"Оба порядка · ядро 13 · расширение 4 · объектов схемы {len(after)} · данные и связи сохранены"
+            f"Оба порядка · ядро 13 · расширение {current} · объектов схемы {len(after)} · данные и связи сохранены"
         )
 
 
