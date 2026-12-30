@@ -187,3 +187,14 @@ def test_example_still_needs_review(db: Connection) -> None:
     draft["sections"][0]["steps"].append("Допустим, 6 проверок по 2 минуты — это 12 минут.")
     assert not evaluate(draft, refs, None, [])["approved"]
     assert evaluate(draft, refs, json.loads(row["review"]), [])["approved"]
+
+
+def test_product_number_requires_its_documentation() -> None:
+    from dzen.quality import CLAIM, numbers
+
+    draft = dict(title="Проверьте Битрикс24 за 24 минуты", description="", cta="", sections=[])
+    brand, promise = numbers(draft, {"Выдержка": "https://helpdesk.bitrix24.ru/open/27516124/"})
+    assert brand["basis"] and promise["basis"] is None
+    assert not any(n["basis"] for n in numbers(draft, {"Выдержка": "https://example.org/"}))
+    assert not CLAIM.search("Закончите проверку.")
+    assert CLAIM.search("Этого требует закон.")
