@@ -36,3 +36,8 @@ jobs:
           python -m dzen.automation --demo queue 1 2 now
           python -m dzen.automation --demo simulate 1 3
           python -m dzen.automation --demo simulate 1 3
+          python -m dzen.analytics --demo report day
+          python -m dzen.runtime --demo backup
+          python -m dzen.runtime --demo start
+          trap 'python -m dzen.runtime --demo stop' EXIT
+          python -m dzen.runtime --demo diagnostics
