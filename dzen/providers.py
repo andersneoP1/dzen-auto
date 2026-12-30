@@ -130,6 +130,12 @@ class BudgetGuard:
     def enabled(self, name: str) -> bool:
         if self.cfg.demo or name not in CATALOG:
             return False
+        if self.db.execute(
+            """SELECT 1 FROM control WHERE mode='emergency'
+               OR EXISTS (SELECT 1 FROM json_each(control.disabled) WHERE value=?)""",
+            (name,),
+        ).fetchone():
+            return False
         if name == "ollama":
             return True
         return name in self.cfg.confirmed and bool(self.cfg.keys.get(name, "").strip())
@@ -141,6 +147,8 @@ class BudgetGuard:
         now = int(time.time())
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            if not self.enabled(name):
+                raise Blocked("Провайдер выключен оператором")
             if self.db.execute(
                 "SELECT 1 FROM usage WHERE outcome='budget_violation' LIMIT 1"
             ).fetchone():

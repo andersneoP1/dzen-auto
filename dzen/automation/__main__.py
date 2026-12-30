@@ -12,6 +12,7 @@ from ..db import connect
 from ..queue import Blocked, Deferred
 from . import editions as ed
 from . import releases as rel
+from .settings import effective
 
 
 def arguments() -> argparse.ArgumentParser:
@@ -142,7 +143,7 @@ def main() -> int:
     try:
         cfg = load(args.demo)
         with closing(connect(cfg.home)) as db:
-            result = execute(args, db, cfg)
+            result = execute(args, db, effective(db, cfg))
             print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (Blocked, Deferred) as exc:
