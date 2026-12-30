@@ -67,6 +67,22 @@ def test_composition_rotates_within_category(db: Connection) -> None:
     assert choose_format(db, "CRM") == "Вопросы и ответы"
 
 
+def test_outline_rejects_repeated_format_instructions(db: Connection) -> None:
+    from dzen.providers import InvalidReply
+
+    seed(db)
+
+    class Echo(SampleWriter):
+        def ask(self, task: str, prompt: str, *, exclude: str = "") -> Reply:
+            if task == "outline":
+                return Reply('{"plan":["Задача","действие","проверка результата"]}', "test", "echo")
+            return super().ask(task, prompt, exclude=exclude)
+
+    with pytest.raises(InvalidReply):
+        prepare(db, Echo(), "x", demo=True)
+    assert article(db, 1)["state"] == "noted" and not article(db, 1)["draft"]
+
+
 def test_edit_requires_unreviewed_cloud_draft(db: Connection) -> None:
     from dzen.quality import edit_draft, process
 

@@ -253,7 +253,9 @@ def prepare(
         if (
             not isinstance(outline.get("plan"), list)
             or not outline["plan"]
-            or not all(isinstance(s, str) for s in outline["plan"])
+            or not all(isinstance(s, str) and s.strip() for s in outline["plan"])
+            or [s.strip().casefold() for s in outline["plan"]]
+            == ["задача", "действие", "проверка результата"]
             or len(encode(outline)) > 2200
         ):
             raise InvalidReply("Нет структуры")
