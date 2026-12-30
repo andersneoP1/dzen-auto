@@ -55,6 +55,7 @@ def profile(draft: dict) -> dict:
     return {
         "characters": len(text),
         "shape": [len(s["steps"]) for s in draft["sections"]],
+        "intro": opening(draft["description"]),
         "lead": opening(lead),
         "cta_start": opening(draft["cta"]),
         "questions": sum(s["heading"].endswith("?") for s in draft["sections"]),
@@ -96,10 +97,14 @@ def style_notes(
         errors.append("Четвёртый раз подряд столько же разделов. Измените ход рассуждения.")
     elif len(recent) >= 2 and all(recent_pattern(old) == pattern for old in recent[:2]):
         errors.append("Повтор композиции двух предыдущих материалов. Смените порядок и ритм.")
-    for key, fragment in (("lead", "первого абзаца"), ("cta_start", "приглашения")):
+    for key, fragment, field in (
+        ("intro", "лида", "description"),
+        ("lead", "первого абзаца", None),
+        ("cta_start", "приглашения", "cta"),
+    ):
         start = metrics[key]
         if len(start.split()) == 3 and any(
-            opening(old["cta"] if key == "cta_start" else old["sections"][0]["steps"][0]) == start
+            opening(old[field] if field else old["sections"][0]["steps"][0]) == start
             for old in recent
         ):
             errors.append(f"Повтор начала {fragment} в соседних материалах.")

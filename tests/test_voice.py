@@ -104,6 +104,7 @@ def test_actual_structure_and_command_repetition(example: tuple[dict, list[dict]
     assert info["orders"] == 3 and info["sentence_sd"] > 0
     errors, _ = style_notes(draft, [draft, draft], info, signals)
     assert any("композиции" in e for e in errors)
+    assert any("лида" in e for e in errors)
     assert any("первого абзаца" in e for e in errors)
     assert any("приглашения" in e for e in errors)
     errors, _ = style_notes(draft, [draft] * 3, info, signals)

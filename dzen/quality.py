@@ -9,7 +9,7 @@ import httpx
 from humanizer_ru.scan_soft_signals import analyze
 from rapidfuzz import fuzz
 
-from .assignments import SERIES
+from .assignments import CONTROL, SERIES
 from .editorial import MAX_DRAFT_LENGTH, article, encode, prepare, sources, valid_draft
 from .facts import CLAIM, FACT, example_basis, labour_errors, prose, requires_evidence, scrutiny
 from .privacy import PRIVATE
@@ -163,6 +163,12 @@ def evaluate(
             quotes[evidence_item["quote"]] = evidence_item["url"]
         evidence.append({**evidence_item, "matched": not issues})
     errors.extend(evidence_errors(draft, refs))
+    if any(item.title == topic and item.sources == refs for item in CONTROL) and set(
+        quotes.values()
+    ) != {ref["url"] for ref in refs}:
+        errors.append(
+            "Для контрольной статьи нужны точные выдержки из обоих закреплённых документов"
+        )
     if len(quotes) != len(evidence):
         errors.append("Перепроверьте цитаты и исключите одинаковые выдержки")
     if review is not None and (
