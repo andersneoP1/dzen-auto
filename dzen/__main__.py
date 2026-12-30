@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from . import benchmark
+from .assignments import PREFIX, article_accounts, series_accounts
 from .automation.settings import control, effective
 from .config import Settings, load
 from .db import backup, connect
@@ -58,6 +59,8 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
     base = cfg
     if cmd != "backup":
         cfg = effective(db, base)
+    if not cfg.demo and cmd in ("draft", "quality") and args.slot.startswith(PREFIX):
+        cfg = series_accounts(cfg)
     if cmd == "benchmark":
         print(benchmark.compare(db, cfg, tuple(args.providers)))
     elif cmd == "articles":
@@ -111,6 +114,7 @@ def run(args: argparse.Namespace, cfg: Settings, db: sqlite3.Connection) -> int:
             print(f"http://127.0.0.1:{server.server_port}/", flush=True)
             server.serve_forever()
     elif cmd == "visual":
+        cfg = article_accounts(db, cfg, args.id)
         print(illustrate(db, cfg, args.id))
         count = len(files(db, cfg, args.id))
         print("Сохранено", count, "из 2")

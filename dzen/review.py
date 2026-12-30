@@ -12,7 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from .assignments import SERIES, Assignment
+from .assignments import FOLDER, SCOPE, SERIES, Assignment
 from .benchmark import ranking, trials
 from .config import Settings
 from .editorial import encode, sources, valid_draft
@@ -22,8 +22,6 @@ from .quality import evaluate, evidence_errors, example_basis, verified
 from .queue import Blocked
 from .visuals import files
 
-SCOPE = "007.2"
-FOLDER = "review-" + SCOPE
 SECRET = re.compile(
     r"(?:\bsk-(?:or-v1-)?|\bAIza|\bgsk_)[\w-]{12,}|\b[A-Za-z]:[\\/]|/Users/|/home/", re.I
 )

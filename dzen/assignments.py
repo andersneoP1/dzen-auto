@@ -2,18 +2,47 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from sqlite3 import Connection
 
 import httpx
 from bs4 import BeautifulSoup
 
-from .config import Settings
+from .config import TEXT_PROVIDERS, Settings
 from .privacy import PRIVATE
 from .queue import Blocked
 from .research import clean, fetch, public_url
 from .semantics import signature
+
+SCOPE = "007.2"
+FOLDER = "review-" + SCOPE
+PREFIX = "task-" + SCOPE + "-"
+
+
+def series_accounts(cfg: Settings) -> Settings:
+    """Выбор владельца действует и для единичных команд и правок копии выпуска."""
+    handoff = cfg.home / FOLDER / "setup.json"
+    if cfg.demo or not handoff.is_file() or handoff.is_symlink():
+        raise Blocked("Для запуска серии завершите настройку через setup_keys.bat")
+    try:
+        data = json.loads(handoff.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Blocked("Ошибка настроек серии") from exc
+    names = data.get("selected") if isinstance(data, dict) else None
+    if not isinstance(names, list) or any(n not in (*TEXT_PROVIDERS, "cloudflare") for n in names):
+        raise Blocked("Ошибка настроек серии")
+    return replace(cfg, confirmed=cfg.confirmed.intersection(names))
+
+
+def article_accounts(db: Connection, cfg: Settings, aid: int) -> Settings:
+    row = db.execute(
+        """SELECT t.slot FROM articles a JOIN topics t ON t.id=a.topic_id WHERE a.id=?""",
+        (aid,),
+    ).fetchone()
+    if not cfg.demo and row and (row[0] or "").startswith(PREFIX):
+        return series_accounts(cfg)
+    return cfg
 
 
 @dataclass(frozen=True)

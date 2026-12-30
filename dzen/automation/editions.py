@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 from sqlite3 import Connection, Row
 
+from ..assignments import article_accounts
 from ..config import Settings
 from ..demo import SampleWriter
 from ..editorial import STYLES, article, ask_json, encode, sources, structured, valid_draft
@@ -449,6 +450,7 @@ def review_copy(
     expect(row, expected, {"review"})
     package(db, cfg, row)
     if writer is None:
+        cfg = article_accounts(db, cfg, aid)
         writer = SampleWriter() if cfg.demo else Router(db, cfg)
     if row["rewrite_note"]:
         return rewrite_copy(db, cfg, row, writer, at)

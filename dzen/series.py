@@ -1,7 +1,6 @@
 """Запуск серии 007.2 после мастера. Никаких действий на площадке."""
 
 import argparse
-import json
 import logging
 import sqlite3
 import sys
@@ -16,7 +15,7 @@ from sqlite3 import Connection
 
 import httpx
 
-from .assignments import SERIES, pin
+from .assignments import FOLDER, SCOPE, SERIES, pin, series_accounts
 from .benchmark import ranking, trials
 from .config import Settings, load
 from .db import backup, connect
@@ -24,20 +23,13 @@ from .editorial import prepare
 from .providers import CATALOG, TEXT_PROVIDERS, BudgetGuard, InvalidReply, Router, Unavailable
 from .quality import process
 from .queue import MOSCOW, Blocked, Deferred
-from .review import FOLDER, SCOPE, build
+from .review import build
 from .runtime.instance import Instance
 from .visuals import files, illustrate, inspect_images
 
 
 def settings(cfg: Settings) -> Settings:
-    handoff = cfg.home / FOLDER / "setup.json"
-    if cfg.demo or not handoff.is_file():
-        raise Blocked("Для запуска завершите настройку через setup_keys.bat")
-    data = json.loads(handoff.read_text(encoding="utf-8"))
-    names = data["selected"]
-    if not isinstance(names, list) or any(n not in (*TEXT_PROVIDERS, "cloudflare") for n in names):
-        raise Blocked("Ошибка настроек серии")
-    return replace(cfg, scope=SCOPE, confirmed=cfg.confirmed.intersection(names))
+    return replace(series_accounts(cfg), scope=SCOPE)
 
 
 @contextmanager

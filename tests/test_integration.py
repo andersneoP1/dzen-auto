@@ -195,3 +195,41 @@ def test_bad_cloud_image_is_not_counted_as_ready(
         cloud(db, cfg, concepts(verified(db, aid))[0], httpx.MockTransport(reply), register_for=aid)
     assert db.execute("SELECT outcome FROM usage").fetchone()[0] == expected
     assert not db.execute("SELECT 1 FROM assets").fetchone()
+
+
+def test_skipped_series_routes_stay_excluded_in_cli_and_publication_copy(
+    db: Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from argparse import Namespace
+
+    from dzen.__main__ import run
+    from dzen.assignments import FOLDER, article_accounts
+
+    cfg = replace(
+        fixture_live(db, tmp_path),
+        ollama=False,
+        keys={"gemini": "fixture", "groq": "fixture", "openrouter": "fixture"},
+        confirmed=frozenset({"gemini", "groq", "openrouter"}),
+    )
+    with db:
+        db.execute("UPDATE topics SET slot='task-007.2-01' WHERE slot='stub-1'")
+
+    def deny(*args: object, **kwargs: object) -> None:
+        pytest.fail("Пропущенные аккаунты не должны вызываться")
+
+    monkeypatch.setattr(httpx, "Client", deny)
+    for name in ("draft", "quality", "visual"):
+        with pytest.raises(Blocked, match="setup_keys"):
+            run(Namespace(command=name, slot="task-007.2-01", id=1), cfg, db)
+    path = tmp_path / FOLDER / "setup.json"
+    path.parent.mkdir()
+    path.write_text('{"selected":["openrouter"]}', encoding="utf-8")
+    isolated = article_accounts(db, cfg, 1)
+    assert isolated.confirmed == {"openrouter"} and isolated.scope == ""
+    assert article_accounts(db, cfg, 2) == cfg
+    ed.prepare(db, cfg, 1)
+    ed.request_rewrite(db, 1, 1, "Уточнить, как проверить статус заказа")
+    with pytest.raises(Blocked, match="бесплатного провайдера"):
+        ed.review_copy(db, cfg, 1, 2)
+    assert not db.execute("SELECT 1 FROM usage").fetchone()
+    assert ed.get(db, 1)["version"] == 1

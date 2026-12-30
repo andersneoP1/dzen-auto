@@ -1,6 +1,7 @@
 from pathlib import Path
 from sqlite3 import Connection
 
+from .assignments import PREFIX
 from .config import Settings, service_url
 from .demo import SampleWriter, seed
 from .providers import Router, Unavailable
@@ -31,7 +32,7 @@ def demo(db: Connection, cfg: Settings) -> Path:
 def produce(db: Connection, cfg: Settings, slot: str) -> None:
     if cfg.demo:
         raise Blocked("Используйте demo")
-    if slot.startswith("task-007.2-") or cfg.scope:
+    if slot.startswith(PREFIX) or cfg.scope:
         raise Blocked("Серия обрабатывается отдельно от рабочей очереди")
     known = db.execute(
         """SELECT t.id,a.state FROM topics t LEFT JOIN articles a ON a.topic_id=t.id
