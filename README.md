@@ -1,5 +1,7 @@
 # Dzen Auto
 
+[Обзор на трёх страницах](docs/context/DZEN_AUTO_OVERVIEW.pdf) · [Контекст разработки до TASK-014](docs/context/PROJECT_CONTEXT.md) · [Исходник PDF](docs/context/DZEN_AUTO_OVERVIEW.py) · [Архив для передачи](docs/context/DZEN_AUTO_HANDOFF.zip)
+
 [![Проверка](https://github.com/andersneoP1/dzen-auto/actions/workflows/check.yml/badge.svg?branch=feature%2Fdzen-playwright)](https://github.com/andersneoP1/dzen-auto/actions/workflows/check.yml?query=branch%3Afeature%2Fdzen-playwright)
 
 Dzen Auto готовит русскоязычные статьи для Дзена о CRM, онлайн-записи, интеграциях и автоматизации процессов. Из открытых источников программа собирает проверяемый комплект для автора. В него входят текст, ссылки и цитаты, две облачные иллюстрации и переход на существующую страницу услуги с UTM. Проверки качества и история решений доступны отдельно.
