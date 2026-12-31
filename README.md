@@ -1,10 +1,10 @@
 # Dzen Auto
 
-[![Проверка](https://github.com/andersneoP1/dzen-auto/actions/workflows/check.yml/badge.svg?branch=feature%2Fdzen-playwright)](https://github.com/andersneoP1/dzen-auto/actions/workflows/check.yml?query=branch%3Afeature%2Fdzen-playwright)
+Ветка разработки: `codex/dzen-auto-publish`, основа — `feature/dzen-playwright` (`9d1c6c4`).
 
 Dzen Auto готовит русскоязычные статьи для Дзена о CRM, онлайн-записи, интеграциях и автоматизации процессов. Из открытых источников программа собирает проверяемый комплект для автора. В него входят текст, ссылки и цитаты, две облачные иллюстрации и переход на существующую страницу услуги с UTM. Проверки качества и история решений доступны отдельно.
 
-**TASK-014 · PARTIAL.** Ветка `feature/dzen-playwright` основана на `checkpoint-013-rc1`. Microsoft Playwright и Chromium проверяют статью в локальном редакторе. Автор может открыть Студию в отдельном профиле и перенести согласованный комплект вручную. Разрешение Дзена на автоматизированную запись не подтверждено. Создание материала в канале, назначение даты в Студии и автопубликация заблокированы.
+**Автопубликация — код внедрён, реальная Студия не испытана.** Добавлен `LivePublisher`: ввод согласованной статьи и двух изображений через обычный интерфейс, повторное открытие и сверка черновика, отправка и проверка публичного результата. Календарь запускает его при наступлении срока. По умолчанию используется прежняя ручная передача; реальная отправка включается через `DA_DZEN_PUBLISH_ENABLED=1` и ID канала. [Настройка, команды и восстановление](docs/AUTO_PUBLISHING.md).
 
 [Инструкция для Windows и CLI](docs/STUDIO.md) · [Редакционная политика](docs/editorial.md) · [Голос бренда](docs/brand-voice.md) · [История версий](CHANGELOG.md)
 
@@ -17,7 +17,7 @@ Dzen Auto готовит русскоязычные статьи для Дзен
 Для Windows нужны Git и Python 3.13 с Python Launcher (`py`) и Tcl/Tk. Установщик загружает зависимости в `.venv` внутри проекта. Для новой установки в PowerShell выполните
 
 ```powershell
-git clone --branch feature/dzen-playwright https://github.com/andersneoP1/dzen-auto.git
+git clone --branch codex/dzen-auto-publish https://github.com/andersneoP1/dzen-auto.git
 Set-Location dzen-auto
 .\first_start.bat
 ```

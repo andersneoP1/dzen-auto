@@ -275,7 +275,18 @@ def card(db: Connection, cfg: Settings, aid: int, back: str = "articles") -> Scr
     if row["due"]:
         lines.append("План " + date(row["due"]) + " МСК")
     if row["url"]:
-        lines.append(f"Выход {date(row['published'])} МСК\n{row['url']}")
+        lines.append(
+            f"Выход {date(row['published'])} МСК\n{row['url']}"
+            if row["published"]
+            else f"Проверяется после отправки\n{row['url']}"
+        )
+    if row["transport"] == "dzen":
+        lines.append("Доставка через браузерную Студию.")
+        pending_check = db.execute(
+            "SELECT updated FROM studio_operations WHERE pub_key=?", (row["pub_key"],)
+        ).fetchone()
+        if pending_check and pending_check[0] == 0:
+            lines.append("Сверка запрошена; запустите обработку, если она на паузе.")
     if status in ("changes", "rejected", "review"):
         reason = db.execute(
             "SELECT detail FROM publication_events WHERE article_id=? AND revision=?", (aid, rev)
@@ -314,13 +325,22 @@ def card(db: Connection, cfg: Settings, aid: int, back: str = "articles") -> Scr
         )
     if status == "queued":
         actions.append([("Снять с очереди", f"unqueue:{key}"), ("Для Студии", f"handoff:{key}")])
+        if cfg.dzen_publish_enabled and not cfg.demo:
+            lines.append("В назначенное время обработчик автоматически отправит статью в Дзен.")
     if status in {"uncertain", "sending"}:
         actions.append([("Сверить передачу", f"recover:{key}")])
     if status in PENDING | {"blocked"}:
-        lines.append("Передача автору. Сверьте результат в Студии.")
-        actions.append([("Скачать комплект", f"pack:{key}")])
-        if not cfg.demo:
-            actions.append([("Сверить со Студией", f"studio:{key}")])
+        if row["transport"] == "dzen":
+            lines.append("Отправка в Студию. Восстановление проверяет прежнюю операцию.")
+            if status in {"processing", "studio_draft"}:
+                actions.append([("Сверить отправку", f"recover:{key}")])
+            if status == "studio_draft":
+                actions.append([("Назначить время", f"ask:queue:{key}")])
+        else:
+            lines.append("Передача автору. Сверьте результат в Студии.")
+            actions.append([("Скачать комплект", f"pack:{key}")])
+            if not cfg.demo:
+                actions.append([("Сверить со Студией", f"studio:{key}")])
     actions.append([("История", f"history:{aid}:0"), ("Обновить", f"card:{aid}")])
     return Screen("\n".join(lines), actions, back)
 

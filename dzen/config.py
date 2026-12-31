@@ -44,6 +44,10 @@ class Settings:
     publication_daily: int = 2
     publication_interval: int = MIN_INTERVAL
     quota_history: Path | None = None
+    dzen_publish_enabled: bool = False
+    dzen_channel_id: str = ""
+    dzen_headless: bool = False
+    dzen_selectors: Path | None = None
 
     def __post_init__(self) -> None:
         if self.inspect_visuals and not self.ollama:
@@ -138,4 +142,10 @@ def from_env(root: Path, env: dict[str, str | None]) -> Settings:
         telegram_enabled=value("DA_TELEGRAM_ENABLED", "1") == "1",
         publication_daily=int(value("DA_PUBLICATION_DAILY", "2")),
         publication_interval=int(value("DA_PUBLICATION_MIN_INTERVAL_MINUTES", "180")) * 60,
+        dzen_publish_enabled=value("DA_DZEN_PUBLISH_ENABLED") == "1",
+        dzen_channel_id=value("DA_DZEN_CHANNEL_ID"),
+        dzen_headless=value("DA_DZEN_HEADLESS") == "1",
+        dzen_selectors=(root / value("DA_DZEN_SELECTORS")).resolve()
+        if value("DA_DZEN_SELECTORS")
+        else None,
     )

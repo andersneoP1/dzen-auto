@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from ..config import ROOT
 from ..queue import Blocked
+from ..runtime.instance import Instance
 from .browser import chromium
 
 if TYPE_CHECKING:
@@ -53,7 +54,7 @@ def access(page: "Page") -> Access:
 def login(*, check: bool = False) -> Access:
     if PROFILE.resolve() != PROFILE:
         raise Blocked("Каталог профиля не должен указывать в другое место")
-    with chromium() as engine:
+    with Instance(PROFILE.parent, "studio-browser"), chromium() as engine:
         from playwright.sync_api import Error
 
         context = engine.launch_persistent_context(

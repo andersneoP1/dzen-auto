@@ -50,7 +50,7 @@ def field_list(db: Connection, aid: int, rev: int, page: int) -> Screen:
     )
 
 
-def prompt(db: Connection, action: str) -> Screen:
+def prompt(db: Connection, action: str, cfg: Settings | None = None) -> Screen:
     kind, first, second, *args = action.split(":")
     label = PROMPTS[kind]
     if kind in ("link", "interval"):
@@ -73,8 +73,17 @@ def prompt(db: Connection, action: str) -> Screen:
             "scheduled": rel.PENDING | {"blocked"},
             "published": rel.PENDING | {"blocked"},
         }
+        if kind == "queue" and (row["transport"] == "dzen" or cfg and cfg.dzen_publish_enabled):
+            if row["transport"] == "dzen":
+                states[kind] |= {"studio_draft"}
+            label = (
+                "Пришлите ГГГГ-ММ-ДД ЧЧ:ММ по Москве или «сейчас». "
+                "При включённой автопубликации обработчик отправит статью в Дзен."
+            )
         ed.expect(row, int(second), states[kind])
-        if kind in ("published", "scheduled") and (row["demo"] or row["adapter"] != "manual"):
+        if kind in ("published", "scheduled") and (
+            row["demo"] or row["adapter"] != "manual" or row["transport"] != "local"
+        ):
             raise Blocked("Сверка доступна только при ручной передаче в рабочем режиме")
         if kind == "rewrite" and (row["demo"] or not ed.remaining_rewrites(db, aid)):
             raise Blocked("Облачная доработка недоступна")
@@ -247,7 +256,7 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
         setting(db, base, int(args[0]), cmd, args[1])
         return route(db, base, {"mode": "power", "provider": "quota"}.get(cmd, "settings"), now)
     if cmd == "ask":
-        return prompt(db, ":".join(args))
+        return prompt(db, ":".join(args), cfg)
     aid = int(args[0])
     if cmd == "topic":
         return topic(db, aid, int(args[1]))
@@ -318,7 +327,10 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
             raise Blocked("Сначала снимите аварийную блокировку")
         rel.dispatch(db, cfg, aid, rev, at=now)
     elif cmd == "recover":
-        rel.reconcile(db, cfg, aid, rev, at=now)
+        if ed.get(db, aid)["transport"] == "dzen":
+            rel.request_recovery(db, cfg, aid, rev)
+        else:
+            rel.reconcile(db, cfg, aid, rev, at=now)
     elif cmd == "pack":
         ed.expect(ed.get(db, aid), rev, rel.PENDING | {"blocked"})
         result = ui.card(db, cfg, aid)
@@ -327,7 +339,7 @@ def route(db: Connection, base: Settings, action: str, now: int) -> Screen:
     elif cmd == "studio":
         row = ed.get(db, aid)
         ed.expect(row, rev, rel.PENDING | {"blocked"})
-        if cfg.demo or row["demo"] or row["adapter"] != "manual":
+        if cfg.demo or row["demo"] or row["adapter"] != "manual" or row["transport"] != "local":
             raise Blocked("Сверка доступна только при ручной передаче в рабочем режиме")
         return Screen(
             "Подтверждаю сверку материала в Студии. Какой статус указан?",

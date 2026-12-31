@@ -1,4 +1,4 @@
-"""Календарь выпусков и сверка. Автопостинга в Студию нет."""
+"""Календарь ручных передач и реальных публикаций с подтверждением результата."""
 
 import re
 from datetime import datetime
@@ -10,6 +10,7 @@ from ..publishing import Publisher, Receipt
 from ..queue import MOSCOW, Blocked
 from ..studio import DzenPublisher, Mode
 from ..studio.document import validate
+from ..studio.live import LiveOptions, LivePublisher
 from .adapters import TestPublisher, bundle
 from .editions import expect, get, package, seconds, transition, verify_review
 from .settings import control, effective
@@ -93,7 +94,10 @@ def schedule_release(
 ) -> Row:
     now = seconds(at)
     row = get(db, aid)
-    expect(row, expected, {"queued", "approved"} if due is not None else {"queued"})
+    states = {"queued", "approved"} if due is not None else {"queued"}
+    if due is not None and row["transport"] == "dzen":
+        states.add("studio_draft")
+    expect(row, expected, states)
     check_approval(db, cfg, row)
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -108,6 +112,8 @@ def preview(db: Connection, cfg: Settings, aid: int) -> Path:
 
 
 def finish(db: Connection, row: Row, receipt: Receipt, now: int) -> Row:
+    if row["transport"] == "dzen":
+        return finish_live(db, row, receipt, now)
     with db:
         if row["adapter"] == "manual" and receipt == Receipt("local:" + row["pub_key"], "draft"):
             return transition(db, row, "handoff", now, external_id=receipt.external_id)
@@ -134,6 +140,51 @@ def finish(db: Connection, row: Row, receipt: Receipt, now: int) -> Row:
         raise Blocked("Нужна сверка квитанции")
 
 
+def finish_live(db: Connection, row: Row, receipt: Receipt, now: int) -> Row:
+    operation = db.execute(
+        "SELECT * FROM studio_operations WHERE pub_key=?", (row["pub_key"],)
+    ).fetchone()
+    if (
+        row["demo"]
+        or row["adapter"] != "manual"
+        or not operation
+        or operation["fingerprint"] != row["fingerprint"]
+        or operation["editor_url"] != receipt.external_id
+    ):
+        raise Blocked("Квитанция Студии не соответствует согласованному выпуску")
+    values = {"external_id": receipt.external_id, "checked": now}
+    state = receipt.state
+    if state == "published":
+        if (
+            operation["phase"] != "published"
+            or not receipt.published_at
+            or receipt.url != operation["public_url"]
+            or receipt.published_at != operation["published"]
+        ):
+            raise Blocked("Нет подтверждённых публичных данных статьи")
+        values |= {"url": studio_url(receipt.url), "published": receipt.published_at}
+    elif state == "processing" and operation["phase"] == "submitted":
+        if not receipt.url or receipt.url != operation["public_url"]:
+            raise Blocked("Нет ссылки для последующей сверки")
+        values["url"] = studio_url(receipt.url)
+    elif state == "draft" and operation["phase"] == "ready":
+        state = "studio_draft"
+    else:
+        raise Blocked("Неизвестный результат реальной отправки")
+    with db:
+        return transition(db, row, state, now, "Сверено браузерным адаптером Студии", **values)
+
+
+def live_publisher(db: Connection, cfg: Settings, row: Row) -> LivePublisher:
+    def fresh_approval() -> None:
+        current = get(db, row["article_id"])
+        if current["revision"] != row["revision"] or control(db)["mode"] == "emergency":
+            raise Blocked("Карточка изменилась или действует аварийный стоп")
+        check_approval(db, cfg, current)
+
+    return LivePublisher(db, LiveOptions.configured(cfg), row["approved_hash"], fresh_approval)
+
+
 def dispatch(
     db: Connection,
     cfg: Settings,
@@ -141,10 +192,19 @@ def dispatch(
     expected: int,
     *,
     test: bool = False,
+    live: bool = False,
+    draft_only: bool = False,
     at: int | None = None,
 ) -> Row:
     row = get(db, aid)
     mode = "test" if test else "manual"
+    transport = "dzen" if live else "local"
+    if live and test or draft_only and not live:
+        raise Blocked("Несовместимые режимы отправки")
+    if live:
+        LiveOptions.configured(cfg)
+    if row["transport"] != transport and row["state"] not in {"queued", "approved"}:
+        raise Blocked("У выпуска уже выбран другой способ доставки")
     if row["adapter"] == mode and row["state"] in PENDING | {"published", "simulated", "blocked"}:
         if not test and row["state"] == "handoff":
             # Повторный запрос выдачи сверяет все пять файлов с этой же версией.
@@ -153,7 +213,8 @@ def dispatch(
             check_approval(db, cfg, row)
             bundle(package(db, cfg, row), cfg.home, approved=True)
         return row
-    expect(row, expected, {"queued"})
+    states = {"queued", "approved"} if draft_only else {"queued"}
+    expect(row, expected, states)
     now = seconds(at)
     if test and (not cfg.demo or row["due"] > now):
         raise Blocked("Тест доступен только в демо при наступлении срока")
@@ -162,7 +223,9 @@ def dispatch(
     if not test:
         # Отказ до начала передачи оставляет возможность исправить комплект в очереди.
         validate(current, cfg.home)
-    when = max(row["due"], now)
+    when = max(row["due"] or now, now)
+    if live and not draft_only and row["due"] > now:
+        raise Blocked("Срок ещё не наступил. Очередь выполнит публикацию в назначенное время")
     with db:
         db.execute("BEGIN IMMEDIATE")
         if control(db)["mode"] == "emergency":
@@ -175,15 +238,22 @@ def dispatch(
             (aid, cfg.demo, now),
         ).fetchone():
             raise Blocked("Сверьте предыдущий выпуск со Студией")
-        sending = transition(db, row, "sending", now, adapter=mode, due=when)
+        sending = transition(db, row, "sending", now, adapter=mode, due=when, transport=transport)
     publisher: Publisher
-    if test:
+    if live:
+        publisher = live_publisher(db, cfg, sending)
+    elif test:
         publisher = TestPublisher(db, row["approved_hash"], now)
     else:
         publisher = DzenPublisher(Mode.MANUAL, approved_hash=row["approved_hash"])
     try:
-        receipt = publisher.publish(current, media_root=cfg.home, scheduled_at=local(when))
-        return finish(db, sending, receipt, now)
+        if live:
+            receipt = publisher.publish(
+                current, media_root=cfg.home, scheduled_at=None, draft_only=draft_only
+            )
+        else:
+            receipt = publisher.publish(current, media_root=cfg.home, scheduled_at=local(when))
+        return finish(db, sending, receipt, seconds() if live else now)
     except Exception:
         with db:
             if get(db, aid)["revision"] == sending["revision"]:
@@ -194,14 +264,20 @@ def dispatch(
 def reconcile(
     db: Connection, cfg: Settings, aid: int, expected: int, *, at: int | None = None
 ) -> Row:
-    """Только локальные эффекты. Никогда не повторяем внешнюю отправку."""
+    """Сверка результата. Реальный адаптер читает Студию и никогда не повторяет submit."""
     row = get(db, aid)
-    expect(row, expected, {"sending", "uncertain"})
+    states = {"sending", "uncertain"}
+    if row["transport"] == "dzen":
+        states |= {"processing", "studio_draft"}
+    expect(row, expected, states)
     if control(db)["mode"] == "emergency":
         raise Blocked("Сначала снимите аварийную блокировку")
     check_approval(db, cfg, row)
     now = seconds(at)
     current = package(db, cfg, row)
+    if row["transport"] == "dzen":
+        receipt = live_publisher(db, cfg, row).lookup(current, media_root=cfg.home)
+        return finish(db, row, receipt, seconds())
     if row["adapter"] == "test" and cfg.demo:
         if not db.execute(
             "SELECT 1 FROM test_receipts WHERE pub_key=?", (row["pub_key"],)
@@ -218,6 +294,22 @@ def reconcile(
     else:
         raise Blocked("Неизвестный адаптер. Нужна ручная сверка")
     return finish(db, row, receipt, now)
+
+
+def request_recovery(db: Connection, cfg: Settings, aid: int, expected: int) -> Row:
+    """Telegram запрашивает сверку у фонового процесса, не открывая sync Playwright в asyncio."""
+    row = get(db, aid)
+    expect(row, expected, {"sending", "uncertain", "processing", "studio_draft"})
+    if row["transport"] != "dzen" or control(db)["mode"] == "emergency":
+        raise Blocked("Сверка браузером сейчас недоступна")
+    LiveOptions.configured(cfg)
+    with db:
+        if not db.execute(
+            "UPDATE studio_operations SET updated=0 WHERE pub_key=? AND editor_url!=''",
+            (row["pub_key"],),
+        ).rowcount:
+            raise Blocked("Нет адреса черновика. Используйте attach-draft на рабочем ПК")
+    return row
 
 
 def studio_url(value: str) -> str:
@@ -245,7 +337,13 @@ def verify_studio(
     """Автор сверил карточку Студии и саму статью. URL не является доказательством."""
     row = get(db, aid)
     now = seconds(at)
-    if cfg.demo or row["demo"] or row["adapter"] != "manual" or not checked:
+    if (
+        cfg.demo
+        or row["demo"]
+        or row["adapter"] != "manual"
+        or row["transport"] != "local"
+        or not checked
+    ):
         raise Blocked("Нужна явная сверка автором в рабочей Студии")
     if state == "published" and row["state"] == "published" and studio_url(url) == row["url"]:
         return row

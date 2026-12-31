@@ -75,6 +75,7 @@ async def child_step(cfg: Settings, run: str, timeout: float = MAX_STEP) -> str:
         "idle",
         "review",
         "handoff",
+        "publication",
         "recovery",
         "done",
         "failed",
@@ -154,7 +155,9 @@ class Host:
                 self.issue("Обработка", exc)
             finally:
                 self.busy = None
-            await delay(self.stop, 3 if self.last in ("review", "done", "handoff") else 15)
+            await delay(
+                self.stop, 3 if self.last in ("review", "done", "handoff", "publication") else 15
+            )
 
     async def telegram_loop(self, identity: Credentials) -> None:
         from aiogram import Bot

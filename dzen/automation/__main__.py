@@ -1,4 +1,4 @@
-"""Независимые команды выпуска. Ни одна не отправляет статью в Дзен."""
+"""Команды выпуска; publish-dzen явно отправляет согласованную статью в Студию."""
 
 import argparse
 import json
@@ -13,6 +13,7 @@ from ..queue import Blocked, Deferred
 from ..runtime.instance import Instance
 from ..runtime.snapshots import readonly
 from ..studio import Mode
+from ..studio.live import LiveOptions
 from ..studio.publisher import permitted
 from . import editions as ed
 from . import releases as rel
@@ -47,6 +48,10 @@ def arguments() -> argparse.ArgumentParser:
         "simulate",
         "recover",
         "studio",
+        "draft-dzen",
+        "publish-dzen",
+        "attach-draft",
+        "forget-empty-creation",
     ):
         sub = commands.add_parser(action)
         sub.add_argument("id", type=int)
@@ -69,6 +74,22 @@ def arguments() -> argparse.ArgumentParser:
                 "--enqueue", metavar="WHEN", help="Срок локальной проверки, МСК или now"
             )
             sub.add_argument("--simulate-at", metavar="WHEN", help="Имитация времени выхода, МСК")
+        elif action == "attach-draft":
+            sub.add_argument("url", help="URL существующего черновика нужного канала")
+            sub.add_argument("--public-url", default="", help="Ссылка после отправки/модерации")
+            sub.add_argument(
+                "--checked",
+                action="store_true",
+                required=True,
+                help="Владелец лично сверил принадлежность черновика",
+            )
+        elif action == "forget-empty-creation":
+            sub.add_argument(
+                "--checked-no-draft",
+                action="store_true",
+                required=True,
+                help="Владелец проверил Студию: материал не был создан",
+            )
         elif action == "studio":
             sub.add_argument(
                 "state", choices=["studio_draft", "processing", "scheduled", "blocked", "published"]
@@ -177,6 +198,38 @@ def execute(args: argparse.Namespace, db: Connection, cfg: Settings) -> object:
                 **output(row),
                 "folder": str(cfg.home / "handoff" / str(aid) / row["fingerprint"]),
             }
+    elif cmd in ("draft-dzen", "publish-dzen"):
+        row = rel.dispatch(db, cfg, aid, rev, live=True, draft_only=cmd == "draft-dzen")
+    elif cmd == "attach-draft":
+        row = ed.get(db, aid)
+        ed.expect(row, rev, {"sending", "uncertain", "processing"})
+        if row["transport"] != "dzen":
+            raise Blocked("Карточка не относится к реальной отправке")
+        rel.check_approval(db, cfg, row)
+        rel.live_publisher(db, cfg, row).attach(
+            ed.package(db, cfg, row), args.url, link=args.public_url
+        )
+    elif cmd == "forget-empty-creation":
+        row = ed.get(db, aid)
+        ed.expect(row, rev, {"sending", "uncertain"})
+        if row["transport"] != "dzen":
+            raise Blocked("Нет браузерной операции для сброса")
+        publisher = rel.live_publisher(db, cfg, row)
+        publisher.before_submit()
+        previous = row
+        row = publisher.forget_empty_creation(
+            ed.package(db, cfg, row),
+            lambda: ed.transition(
+                db,
+                previous,
+                "approved",
+                int(time.time()),
+                "Автор проверил отсутствие черновика",
+                due=None,
+                adapter=None,
+                transport="local",
+            ),
+        )
     elif cmd == "recover":
         row = rel.reconcile(db, cfg, aid, rev)
     elif cmd == "studio":
@@ -201,6 +254,8 @@ def main() -> int:
         if args.command == "publisher":
             permitted(args.mode, local_editor=args.local_editor)
         cfg = load(args.demo)
+        if args.command in ("draft-dzen", "publish-dzen", "attach-draft", "forget-empty-creation"):
+            LiveOptions.configured(cfg)
         lock = Instance(cfg.home) if args.command in ("review", "studio-work") else nullcontext()
         read_only = (
             args.command == "publisher" and args.mode in studio.LOCAL and args.enqueue is None

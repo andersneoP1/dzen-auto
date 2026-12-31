@@ -68,11 +68,16 @@ def handle(db: Connection, cfg: Settings, kind: str, data: dict, *, at: int | No
 
 
 def resume_local(db: Connection, cfg: Settings, now: int) -> bool:
-    """После аварии сверяем только журнал теста и каталог передачи. Внешнего POST нет."""
+    """После аварии сверяем результат, не повторяя нажатие публикации."""
     row = db.execute(
-        """SELECT article_id,revision FROM publications WHERE state='sending'
-                      AND demo=? AND updated<=? ORDER BY updated LIMIT 1""",
-        (cfg.demo, now - 120),
+        """SELECT article_id,revision FROM publications p WHERE demo=? AND (
+          (transport='local' AND state='sending' AND updated<=?) OR
+          (? AND transport='dzen' AND
+            (state IN ('sending','uncertain','processing') OR (state='studio_draft' AND
+              EXISTS(SELECT 1 FROM studio_operations s WHERE s.pub_key=p.pub_key AND s.updated=0))) AND
+            EXISTS(SELECT 1 FROM studio_operations s WHERE s.pub_key=p.pub_key
+                   AND s.editor_url!='' AND s.updated<=?))) ORDER BY updated LIMIT 1""",
+        (cfg.demo, now - 120, cfg.dzen_publish_enabled, now - 300),
     ).fetchone()
     if not row:
         return False
@@ -113,11 +118,23 @@ def step(db: Connection, base: Settings, *, at: int | None = None) -> str:
             return "paused"
         try:
             rel.dispatch(
-                db, cfg, row["article_id"], row["revision"], test=row["adapter"] == "test", at=now
+                db,
+                cfg,
+                row["article_id"],
+                row["revision"],
+                test=row["adapter"] == "test",
+                live=cfg.dzen_publish_enabled and not cfg.demo and row["adapter"] != "test",
+                at=now,
             )
-            return "handoff"
-        except Blocked:
+            return (
+                "publication" if ed.get(db, row["article_id"])["transport"] == "dzen" else "handoff"
+            )
+        except Exception as exc:
             # До разрешения конфликта материал остаётся в календаре. Напоминание идёт автору.
+            if cfg.dzen_publish_enabled and not cfg.demo:
+                error(db, "Выпуск", exc, now)
+            elif not isinstance(exc, Blocked):
+                raise
             continue
     # Наступивший срок согласованной передачи важнее дополнительного запуска Chromium.
     if db.execute(

@@ -79,6 +79,7 @@ def transition(
         "published",
         "checked",
         "base_hash",
+        "transport",
     }:
         raise ValueError("Поле выпуска")
     updates = "".join(f",{name}=?" for name in values)
@@ -283,6 +284,8 @@ def edit_draft(
     """Версии для выпуска поверх accepted. В отличие от черновика ядра оригинал уже принят."""
     row = get(db, aid)
     expect(row, expected, {"review"} if rewrite else EDITABLE)
+    if db.execute("SELECT 1 FROM studio_operations WHERE pub_key=?", (row["pub_key"],)).fetchone():
+        raise Blocked("Версия уже передана в Студию. Правки выполняйте до создания черновика")
     if rewrite and (
         not row["rewrite_note"]
         or cfg.demo
